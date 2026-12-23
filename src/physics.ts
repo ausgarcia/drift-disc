@@ -1,0 +1,404 @@
+import { getCellAt, getTerrainHeightAt } from './courseGen';
+import {
+  ActiveDisc,
+  Course,
+  DiscSpec,
+  HandStyle,
+  Particle,
+  ReleaseAngle,
+  Vec3,
+  WindState,
+} from './types';
+
+export interface StepEvents {
+  treeKnock?: Vec3;
+  leafHit?: Vec3;
+  groundSkip?: Vec3;
+  waterSplash?: Vec3;
+  basketSink?: { basketId: number; pos: Vec3 };
+  cameToRest?: Vec3;
+}
+
+const GRAVITY = 9.4;
+
+export function createThrownDisc(
+  origin: Vec3,
+  aimAngle: number,
+  power: number,
+  disc: DiscSpec,
+  hand: HandStyle,
+  releaseAngle: ReleaseAngle,
+): ActiveDisc {
+  const clampedPower = Math.max(0.12, Math.min(1, power));
+  const launchSpeed = disc.maxSpeed * (0.28 + 0.72 * clampedPower);
+  const handSign = hand === 'backhand' ? 1 : -1;
+
+  // Initial bank: positive bank = curves RIGHT in world space
+  // For RHBH: anhyzer curves right (+), hyzer curves left (-)
+  let initBank = 0;
+  if (releaseAngle === 'hyzer') initBank = -0.52 * handSign;
+  else if (releaseAngle === 'anhyzer') initBank = 0.52 * handSign;
+
+  const vz = launchSpeed * disc.launchLift * (0.85 + 0.22 * clampedPower);
+
+  return {
+    pos: { x: origin.x, y: origin.y, z: origin.z + 0.36 },
+    vel: {
+      x: Math.cos(aimAngle) * launchSpeed,
+      y: Math.sin(aimAngle) * launchSpeed,
+      z: vz,
+    },
+    spin: 0.7 + 0.3 * clampedPower,
+    bank: initBank,
+    disc,
+    hand,
+    releaseAngle,
+    inFlight: true,
+    groundBounces: 0,
+    flightTime: 0,
+    trail: [{ x: origin.x, y: origin.y, z: origin.z + 0.36 }],
+    hitWater: false,
+    sunkBasketId: null,
+  };
+}
+
+function applyAerodynamics(
+  d: ActiveDisc,
+  wind: WindState,
+  dt: number,
+): void {
+  const { disc } = d;
+  const handSign = d.hand === 'backhand' ? 1 : -1;
+
+  // Air-relative horizontal velocity
+  const rvx = d.vel.x - wind.vx * disc.windSensitivity;
+  const rvy = d.vel.y - wind.vy * disc.windSensitivity;
+  const airSpeed = Math.hypot(rvx, rvy);
+  const groundSpeed = Math.hypot(d.vel.x, d.vel.y);
+
+  if (airSpeed > 0.15) {
+    const fx = rvx / airSpeed;
+    const fy = rvy / airSpeed;
+    // Right-hand perpendicular in isometric world space (screenX = x - y, screenY = x + y)
+    const rx = -fy;
+    const ry = fx;
+
+    const speedRatio = Math.min(1.45, airSpeed / disc.maxSpeed);
+
+    // High-speed turn (curves RIGHT for RHBH when speedRatio is high)
+    const turnStrength = Math.max(0, speedRatio - 0.52) * Math.abs(disc.turn) * 8.4;
+    // Low-speed fade (curves LEFT for RHBH as disc slows down)
+    const fadeFactor = Math.max(0, 0.78 - speedRatio) / 0.78;
+    const fadeStrength = Math.pow(fadeFactor, 1.35) * disc.fade * 8.8;
+
+    // Evolve bank angle naturally: turn banks right, fade banks left
+    const targetBank =
+      (turnStrength * 0.09 - fadeStrength * 0.12) * handSign +
+      (d.releaseAngle === 'hyzer' ? -0.35 : d.releaseAngle === 'anhyzer' ? 0.3 : 0) *
+        handSign *
+        Math.exp(-d.flightTime * 0.9);
+    d.bank += (targetBank - d.bank) * Math.min(1, dt * 3.1);
+
+    // Total lateral aerodynamic acceleration (turn + fade + current bank tilt)
+    const lateralAccel = (turnStrength - fadeStrength) * handSign + d.bank * 4.4;
+
+    d.vel.x += rx * lateralAccel * dt;
+    d.vel.y += ry * lateralAccel * dt;
+
+    // Direct wind drift + crosswind push on tilted flight plate
+    const crossWind = wind.vx * rx + wind.vy * ry;
+    const windPush = 0.58 * disc.windSensitivity;
+    d.vel.x += wind.vx * windPush * dt;
+    d.vel.y += wind.vy * windPush * dt;
+
+    // Headwind/tailwind vertical lift modulation
+    const headWind = -(wind.vx * fx + wind.vy * fy); // positive = headwind
+    const liftFromSpeed = Math.min(1.15, speedRatio) * disc.glide * GRAVITY * 0.74;
+    const windLift = (headWind * 0.42 + Math.abs(crossWind) * Math.abs(d.bank) * 0.25) * disc.windSensitivity;
+    d.vel.z += (liftFromSpeed + windLift - GRAVITY) * dt;
+
+    // Air drag (proportional to airSpeed)
+    const dragFactor = Math.max(0, 1 - disc.drag * (0.45 + 0.55 * speedRatio) * dt);
+    d.vel.x *= dragFactor;
+    d.vel.y *= dragFactor;
+  } else {
+    d.vel.z -= GRAVITY * dt;
+    if (groundSpeed > 0.01) {
+      d.vel.x *= Math.max(0, 1 - dt * 2.0);
+      d.vel.y *= Math.max(0, 1 - dt * 2.0);
+    }
+  }
+}
+
+export function stepDiscPhysics(
+  d: ActiveDisc,
+  course: Course,
+  dt: number,
+  particles?: Particle[],
+): StepEvents {
+  const events: StepEvents = {};
+  if (!d.inFlight) return events;
+
+  const subSteps = 3;
+  const subDt = dt / subSteps;
+
+  for (let s = 0; s < subSteps; s++) {
+    if (!d.inFlight) break;
+    d.flightTime += subDt;
+
+    const prevX = d.pos.x;
+    const prevY = d.pos.y;
+    const groundHere = getTerrainHeightAt(course, d.pos.x, d.pos.y);
+    const airborne = d.pos.z > groundHere + 0.04;
+
+    if (airborne) {
+      applyAerodynamics(d, course.wind, subDt);
+    } else {
+      d.vel.z -= GRAVITY * subDt;
+    }
+
+    d.pos.x += d.vel.x * subDt;
+    d.pos.y += d.vel.y * subDt;
+    d.pos.z += d.vel.z * subDt;
+
+    // Check basket chain catches (any unsunk basket)
+    for (const basket of course.baskets) {
+      if (basket.sunk) continue;
+      const dx = d.pos.x - basket.x;
+      const dy = d.pos.y - basket.y;
+      const dist = Math.hypot(dx, dy);
+      const catchRadius = 0.44 * d.disc.chainCatchBonus;
+      const minZ = basket.z + 0.06;
+      const maxZ = basket.z + 1.18;
+
+      if (dist <= catchRadius && d.pos.z >= minZ && d.pos.z <= maxZ) {
+        d.inFlight = false;
+        d.sunkBasketId = basket.id;
+        d.pos.x = basket.x;
+        d.pos.y = basket.y;
+        d.pos.z = basket.z + 0.48;
+        d.vel = { x: 0, y: 0, z: 0 };
+        events.basketSink = { basketId: basket.id, pos: { ...d.pos } };
+        if (particles) {
+          for (let i = 0; i < 18; i++) {
+            const ang = (i / 18) * Math.PI * 2 + Math.random() * 0.3;
+            const spd = 1.2 + Math.random() * 2.2;
+            particles.push({
+              x: basket.x,
+              y: basket.y,
+              z: basket.z + 0.65,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd,
+              vz: 1.4 + Math.random() * 2.2,
+              life: 0,
+              maxLife: 0.65 + Math.random() * 0.35,
+              size: 3 + Math.random() * 2.5,
+              color: i % 2 === 0 ? basket.color : '#ffe89e',
+              kind: 'sparkle',
+            });
+          }
+        }
+        return events;
+      }
+    }
+
+    // Check tree collisions (trunk & canopy)
+    for (const tree of course.trees) {
+      const dx = d.pos.x - tree.x;
+      const dy = d.pos.y - tree.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Trunk collision
+      if (
+        dist < tree.trunkRadius + 0.14 &&
+        d.pos.z >= tree.z &&
+        d.pos.z <= tree.z + tree.height * 0.55
+      ) {
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const dot = d.vel.x * nx + d.vel.y * ny;
+        if (dot < 0) {
+          d.vel.x = (d.vel.x - 1.75 * dot * nx) * 0.52;
+          d.vel.y = (d.vel.y - 1.75 * dot * ny) * 0.52;
+          d.vel.z *= 0.6;
+          d.pos.x = tree.x + nx * (tree.trunkRadius + 0.16);
+          d.pos.y = tree.y + ny * (tree.trunkRadius + 0.16);
+          events.treeKnock = { ...d.pos };
+        }
+      } else if (
+        // Canopy brush collision
+        dist < tree.canopyRadius &&
+        d.pos.z >= tree.z + tree.height * 0.36 &&
+        d.pos.z <= tree.z + tree.height + 0.25
+      ) {
+        const damp = Math.pow(0.28, subDt * 6);
+        d.vel.x *= damp;
+        d.vel.y *= damp;
+        d.vel.z -= 1.8 * subDt;
+        if (!events.leafHit && Math.hypot(d.vel.x, d.vel.y) > 1.2) {
+          events.leafHit = { ...d.pos };
+          if (particles) {
+            for (let i = 0; i < 6; i++) {
+              particles.push({
+                x: d.pos.x + (Math.random() - 0.5) * 0.3,
+                y: d.pos.y + (Math.random() - 0.5) * 0.3,
+                z: d.pos.z,
+                vx: (Math.random() - 0.5) * 1.4 + course.wind.vx * 0.4,
+                vy: (Math.random() - 0.5) * 1.4 + course.wind.vy * 0.4,
+                vz: 0.4 + Math.random() * 0.8,
+                life: 0,
+                maxLife: 0.8 + Math.random() * 0.5,
+                size: 3.2,
+                color: tree.kind === 'birch' ? '#8dd38a' : '#4a8f63',
+                kind: 'leaf',
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // Check rock collisions
+    for (const rock of course.rocks) {
+      const dx = d.pos.x - rock.x;
+      const dy = d.pos.y - rock.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < rock.radius + 0.14 && d.pos.z <= rock.z + rock.height + 0.1) {
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const dot = d.vel.x * nx + d.vel.y * ny;
+        if (dot < 0) {
+          d.vel.x = (d.vel.x - 1.65 * dot * nx) * 0.58;
+          d.vel.y = (d.vel.y - 1.65 * dot * ny) * 0.58;
+          d.vel.z = Math.max(0.6, Math.abs(d.vel.z) * 0.45);
+          d.pos.x = rock.x + nx * (rock.radius + 0.15);
+          d.pos.y = rock.y + ny * (rock.radius + 0.15);
+          events.treeKnock = { ...d.pos };
+        }
+      }
+    }
+
+    // Terrain & cliff wall collision
+    const cell = getCellAt(course, d.pos.x, d.pos.y);
+    const groundZ = cell.elevation * 0.55;
+    const prevGroundZ = getTerrainHeightAt(course, prevX, prevY);
+
+    // Hit side of a higher terrace wall while flying low
+    if (groundZ > prevGroundZ + 0.25 && d.pos.z < groundZ - 0.12) {
+      d.pos.x = prevX;
+      d.pos.y = prevY;
+      d.vel.x *= -0.35;
+      d.vel.y *= -0.35;
+      d.vel.z *= 0.5;
+      events.groundSkip = { ...d.pos };
+    } else if (d.pos.z <= groundZ) {
+      if (cell.type === 'water' || cell.elevation === 0) {
+        d.pos.z = 0;
+        d.inFlight = false;
+        d.hitWater = true;
+        d.vel = { x: 0, y: 0, z: 0 };
+        events.waterSplash = { ...d.pos };
+        if (particles) {
+          for (let i = 0; i < 16; i++) {
+            const ang = (i / 16) * Math.PI * 2 + Math.random() * 0.25;
+            const spd = 0.8 + Math.random() * 1.9;
+            particles.push({
+              x: d.pos.x,
+              y: d.pos.y,
+              z: 0.05,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd,
+              vz: 1.5 + Math.random() * 2.2,
+              life: 0,
+              maxLife: 0.55 + Math.random() * 0.3,
+              size: 2.8 + Math.random() * 2,
+              color: '#9ee6ff',
+              kind: 'splash',
+            });
+          }
+        }
+        return events;
+      }
+
+      // Land bounce / skip / slide
+      d.pos.z = groundZ;
+      const horizSpeed = Math.hypot(d.vel.x, d.vel.y);
+      const surfaceFriction =
+        cell.type === 'sand' ? 0.34 : cell.type === 'rough' ? 0.55 : d.disc.groundFriction;
+
+      if (d.groundBounces === 0 && horizSpeed > 4.2 && cell.type !== 'sand') {
+        // Satisfying disc skip on first landing!
+        d.vel.z = Math.min(2.2, Math.abs(d.vel.z) * 0.38 + horizSpeed * 0.08);
+        d.vel.x *= surfaceFriction * 0.92;
+        d.vel.y *= surfaceFriction * 0.92;
+        d.groundBounces += 1;
+        events.groundSkip = { ...d.pos };
+      } else {
+        d.vel.z = 0;
+        const slideDamp = Math.pow(surfaceFriction * 0.45, subDt * 6.5);
+        d.vel.x *= slideDamp;
+        d.vel.y *= slideDamp;
+        d.groundBounces += 1;
+      }
+
+      if (Math.hypot(d.vel.x, d.vel.y) < 0.28 && d.vel.z <= 0.05) {
+        d.vel = { x: 0, y: 0, z: 0 };
+        d.inFlight = false;
+        events.cameToRest = { ...d.pos };
+        return events;
+      }
+    }
+
+    // Safety cap on flight duration
+    if (d.flightTime > 8.5) {
+      d.inFlight = false;
+      events.cameToRest = { ...d.pos };
+      return events;
+    }
+  }
+
+  // Record trail point
+  const last = d.trail[d.trail.length - 1];
+  if (!last || Math.hypot(d.pos.x - last.x, d.pos.y - last.y, d.pos.z - last.z) > 0.14) {
+    d.trail.push({ ...d.pos });
+    if (d.trail.length > 90) d.trail.shift();
+  }
+
+  return events;
+}
+
+/**
+ * Predicts the disc's natural flight arc (without wind, so reading the wind stays a fun skill!).
+ */
+export function predictFlightArc(
+  origin: Vec3,
+  aimAngle: number,
+  power: number,
+  disc: DiscSpec,
+  hand: HandStyle,
+  releaseAngle: ReleaseAngle,
+  course: Course,
+): Vec3[] {
+  const ghost = createThrownDisc(origin, aimAngle, power, disc, hand, releaseAngle);
+  const zeroWind: WindState = { vx: 0, vy: 0, mph: 0, angle: 0 };
+  const points: Vec3[] = [{ ...ghost.pos }];
+  const dt = 0.035;
+
+  for (let i = 0; i < 48; i++) {
+    ghost.flightTime += dt;
+    applyAerodynamics(ghost, zeroWind, dt);
+    ghost.pos.x += ghost.vel.x * dt;
+    ghost.pos.y += ghost.vel.y * dt;
+    ghost.pos.z += ghost.vel.z * dt;
+
+    const gz = getTerrainHeightAt(course, ghost.pos.x, ghost.pos.y);
+    if (ghost.pos.z <= gz) {
+      points.push({ x: ghost.pos.x, y: ghost.pos.y, z: gz + 0.04 });
+      break;
+    }
+    if (i % 2 === 0) {
+      points.push({ ...ghost.pos });
+    }
+  }
+  return points;
+}

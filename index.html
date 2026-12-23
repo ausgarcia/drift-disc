@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en" data-theme="dusk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#141824" />
+    <title>Drift Disc</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top HUD -->
+      <header class="hud-top">
+        <div class="hud-left">
+          <div class="course-pill" id="course-pill">
+            <span class="course-mode" id="course-mode">DAILY</span>
+            <span class="course-date" id="course-date"></span>
+          </div>
+          <div class="baskets-row" id="baskets-row" aria-label="Baskets"></div>
+        </div>
+
+        <div class="hud-right">
+          <div class="wind-card" id="wind-card" title="Wind speed & direction">
+            <canvas id="wind-compass" width="44" height="44"></canvas>
+            <div class="wind-text">
+              <span class="wind-speed" id="wind-speed">6 mph</span>
+              <span class="wind-label" id="wind-label">WIND</span>
+            </div>
+          </div>
+          <div class="stroke-pill">
+            <span class="stroke-count" id="stroke-count">0</span>
+            <span class="stroke-label">THROWS</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Floating action buttons (top-left under baskets) -->
+      <div class="side-tools">
+        <button class="icon-btn" id="btn-overview" title="Toggle island overview" aria-label="Overview">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <line x1="8" y1="11" x2="14" y2="11" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-recenter" title="Center on disc" aria-label="Recenter">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-theme" title="Switch Dusk / Morning theme" aria-label="Theme">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-sound" title="Toggle sound" aria-label="Sound">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-menu" title="Courses & Help" aria-label="Menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Toast banner -->
+      <div class="toast" id="toast" aria-live="polite"></div>
+
+      <!-- Aim hint pill -->
+      <div class="aim-hint" id="aim-hint">Drag anywhere to aim &amp; throw</div>
+
+      <!-- Bottom controls: Release Shaping + Disc Bag -->
+      <footer class="hud-bottom" id="hud-bottom">
+        <div class="shape-bar">
+          <button class="seg-btn" id="btn-hand" title="Switch Backhand / Forehand">
+            <span class="seg-tag">HAND</span>
+            <strong id="hand-label">Backhand</strong>
+          </button>
+
+          <div class="angle-group" role="group" aria-label="Release angle">
+            <button class="angle-btn" data-angle="hyzer">Hyzer</button>
+            <button class="angle-btn active" data-angle="flat">Flat</button>
+            <button class="angle-btn" data-angle="anhyzer">Anhyzer</button>
+          </div>
+        </div>
+
+        <div class="disc-bag" id="disc-bag" role="group" aria-label="Disc bag"></div>
+      </footer>
+
+      <!-- Course / Menu Modal -->
+      <div class="modal-backdrop hidden" id="menu-modal">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>Drift Disc</h2>
+            <button class="close-btn" id="btn-close-menu" aria-label="Close">&times;</button>
+          </div>
+          <p class="modal-sub">
+            Sink all 5 baskets in any order. Read the wind, shape your curve with Hyzer/Anhyzer &amp; Backhand/Forehand.
+          </p>
+
+          <div class="menu-actions">
+            <button class="primary-btn" id="btn-play-daily">Play Daily Island</button>
+            <button class="secondary-btn" id="btn-play-practice">New Practice Island</button>
+            <button class="secondary-btn" id="btn-restart-round">Restart Current Island</button>
+          </div>
+
+          <div class="guide-box">
+            <h3>Flight &amp; Wind Guide</h3>
+            <ul>
+              <li><strong>Backhand (RHBH):</strong> Turns slightly right at high speed, fades left as it slows.</li>
+              <li><strong>Forehand (RHFH):</strong> Mirrors the curve — turns left, fades right.</li>
+              <li><strong>Hyzer / Anhyzer:</strong> Tilt the disc to bend around trees or fight crosswinds.</li>
+              <li><strong>Headwind:</strong> Increases turn &amp; lift. <strong>Tailwind:</strong> Adds distance &amp; earlier fade.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Round Complete Modal -->
+      <div class="modal-backdrop hidden" id="summary-modal">
+        <div class="modal-card summary-card">
+          <div class="summary-badge" id="summary-badge">DAILY COMPLETE</div>
+          <h2 class="summary-score" id="summary-score">9 Throws</h2>
+          <p class="summary-sub" id="summary-sub">Best today: 9</p>
+
+          <div class="summary-baskets" id="summary-baskets"></div>
+          <pre class="share-preview" id="share-preview"></pre>
+
+          <div class="menu-actions">
+            <button class="primary-btn" id="btn-share-score">Copy Scorecard</button>
+            <button class="secondary-btn" id="btn-summary-practice">Play Practice Island</button>
+            <button class="secondary-btn" id="btn-summary-replay">Replay This Island</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
