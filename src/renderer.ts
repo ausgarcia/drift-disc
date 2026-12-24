@@ -5,6 +5,7 @@ import {
   Basket,
   Course,
   Particle,
+  PropStyle,
   RockProp,
   TerrainStyle,
   ThemeMode,
@@ -355,6 +356,7 @@ export class GameRenderer {
     cam: Camera,
     theme: ThemeMode,
     terrainStyle: TerrainStyle,
+    propStyle: PropStyle,
     time: number,
     lie: Vec3,
     activeDisc: ActiveDisc | null,
@@ -409,14 +411,14 @@ export class GameRenderer {
     for (const rock of course.rocks) {
       items.push({
         depth: worldDepth(rock.x, rock.y, cam),
-        draw: () => this.drawRock(ctx, rock, cam, viewW, viewH, pal),
+        draw: () => this.drawRock(ctx, rock, propStyle, cam, viewW, viewH, pal),
       });
     }
 
     for (const tree of course.trees) {
       items.push({
         depth: worldDepth(tree.x, tree.y, cam),
-        draw: () => this.drawTree(ctx, tree, course.wind, time, cam, viewW, viewH, pal),
+        draw: () => this.drawTree(ctx, tree, propStyle, course.wind, time, cam, viewW, viewH, pal),
       });
     }
 
@@ -617,30 +619,7 @@ export class GameRenderer {
     const th = BASE_TILE_H * cam.zoom;
     const w = course.width;
     const h = course.height;
-
-    // Build smooth heightfield vertex grid (w+1) x (h+1)
-    const vz: number[][] = Array.from({ length: h + 1 }, () => new Array<number>(w + 1).fill(0));
-    for (let vy = 0; vy <= h; vy++) {
-      for (let vx = 0; vx <= w; vx++) {
-        let sum = 0;
-        let landCount = 0;
-        let total = 0;
-        for (let dy = -1; dy <= 0; dy++) {
-          for (let dx = -1; dx <= 0; dx++) {
-            const cx = vx + dx;
-            const cy = vy + dy;
-            if (cx >= 0 && cy >= 0 && cx < w && cy < h) {
-              const e = course.cells[cy][cx].elevation;
-              sum += e * ELEVATION_STEP;
-              if (e > 0) landCount++;
-              total++;
-            }
-          }
-        }
-        // Keep coastline vertices sloping cleanly to water level
-        vz[vy][vx] = landCount === 0 ? 0 : landCount < total ? (sum / total) * 0.42 : sum / total;
-      }
-    }
+    const vz = course.vertexHeights;
 
     // Light direction in world space (angled sunlit directional light for crisp low-poly facets)
     const sunX = -0.58;
@@ -1030,37 +1009,352 @@ export class GameRenderer {
     }
   }
 
+  private drawPolyTris3D(
+    ctx: CanvasRenderingContext2D,
+    tris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }>,
+    cam: Camera,
+    viewW: number,
+    viewH: number,
+    origin: Vec3,
+  ): void {
+    const sunX = -0.58;
+    const sunY = -0.35;
+    const sunZ = 0.74;
+
+    const projected: Array<{
+      p0: Vec2;
+      p1: Vec2;
+      p2: Vec2;
+      depth: number;
+      fill: string;
+      stroke?: string;
+    }> = [];
+
+    for (const t of tris) {
+      const ax = origin.x + t.a.x;
+      const ay = origin.y + t.a.y;
+      const az = origin.z + t.a.z;
+      const bx = origin.x + t.b.x;
+      const by = origin.y + t.b.y;
+      const bz = origin.z + t.b.z;
+      const cx = origin.x + t.c.x;
+      const cy = origin.y + t.c.y;
+      const cz = origin.z + t.c.z;
+
+      const ux = bx - ax;
+      const uy = by - ay;
+      const uz = bz - az;
+      const vx = cx - ax;
+      const vy = cy - ay;
+      const vz = cz - az;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+
+      const mx = (t.a.x + t.b.x + t.c.x) / 3;
+      const my = (t.a.y + t.b.y + t.c.y) / 3;
+      const mz = (t.a.z + t.b.z + t.c.z) / 3;
+      if (t.center) {
+        const dx = mx - t.center.x;
+        const dy = my - t.center.y;
+        const dz = mz - t.center.z;
+        if (nx * dx + ny * dy + nz * dz < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+      } else if (nz < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const ndotl = nx * sunX + ny * sunY + nz * sunZ;
+      const shade = 0.62 + Math.max(0, ndotl) * 0.54 + Math.max(0, nz) * 0.1;
+
+      const p0 = worldToScreen(ax, ay, az, cam, viewW, viewH);
+      const p1 = worldToScreen(bx, by, bz, cam, viewW, viewH);
+      const p2 = worldToScreen(cx, cy, cz, cam, viewW, viewH);
+
+      projected.push({
+        p0,
+        p1,
+        p2,
+        depth: worldDepth(origin.x + mx, origin.y + my, cam) + mz * 0.12,
+        fill: shadeHexColor(t.baseHex, shade),
+        stroke: t.stroke,
+      });
+    }
+
+    projected.sort((a, b) => a.depth - b.depth);
+    ctx.lineJoin = 'round';
+    for (const f of projected) {
+      ctx.fillStyle = f.fill;
+      ctx.beginPath();
+      ctx.moveTo(f.p0.x, f.p0.y);
+      ctx.lineTo(f.p1.x, f.p1.y);
+      ctx.lineTo(f.p2.x, f.p2.y);
+      ctx.closePath();
+      ctx.fill();
+      if (f.stroke) {
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = Math.max(0.6, 0.95 * cam.zoom);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = f.fill;
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+      }
+    }
+  }
+
+  private addPrism3D(
+    out: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }>,
+    sides: number,
+    rBot: number,
+    rTop: number,
+    zBot: number,
+    zTop: number,
+    baseHex: string,
+    rotOffset = 0,
+    swayBotX = 0,
+    swayBotY = 0,
+    swayTopX = 0,
+    swayTopY = 0,
+    stroke?: string,
+  ): void {
+    const center: Vec3 = {
+      x: (swayBotX + swayTopX) * 0.5,
+      y: (swayBotY + swayTopY) * 0.5,
+      z: (zBot + zTop) * 0.5,
+    };
+    const botRing: Vec3[] = [];
+    const topRing: Vec3[] = [];
+    for (let i = 0; i < sides; i++) {
+      const ang = rotOffset + (i / sides) * Math.PI * 2;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      botRing.push({ x: ca * rBot + swayBotX, y: sa * rBot + swayBotY, z: zBot });
+      topRing.push({ x: ca * rTop + swayTopX, y: sa * rTop + swayTopY, z: zTop });
+    }
+    const apex: Vec3 = { x: swayTopX, y: swayTopY, z: zTop };
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      if (rTop <= 0.002) {
+        out.push({ a: botRing[i], b: botRing[j], c: apex, baseHex, center, stroke });
+      } else {
+        out.push({ a: botRing[i], b: botRing[j], c: topRing[j], baseHex, center, stroke });
+        out.push({ a: botRing[i], b: topRing[j], c: topRing[i], baseHex, center, stroke });
+        out.push({ a: topRing[i], b: topRing[j], c: apex, baseHex, center, stroke });
+      }
+    }
+  }
+
+  private addBox3D(
+    out: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }>,
+    cx: number,
+    cy: number,
+    zBot: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    baseHex: string,
+    stroke?: string,
+  ): void {
+    const zTop = zBot + hz;
+    const center: Vec3 = { x: cx, y: cy, z: zBot + hz * 0.5 };
+    const b0: Vec3 = { x: cx - hx, y: cy - hy, z: zBot };
+    const b1: Vec3 = { x: cx + hx, y: cy - hy, z: zBot };
+    const b2: Vec3 = { x: cx + hx, y: cy + hy, z: zBot };
+    const b3: Vec3 = { x: cx - hx, y: cy + hy, z: zBot };
+    const t0: Vec3 = { x: cx - hx, y: cy - hy, z: zTop };
+    const t1: Vec3 = { x: cx + hx, y: cy - hy, z: zTop };
+    const t2: Vec3 = { x: cx + hx, y: cy + hy, z: zTop };
+    const t3: Vec3 = { x: cx - hx, y: cy + hy, z: zTop };
+    // Top face
+    out.push({ a: t0, b: t1, c: t2, baseHex, center, stroke });
+    out.push({ a: t0, b: t2, c: t3, baseHex, center, stroke });
+    // 4 vertical faces
+    const sides: Array<[Vec3, Vec3, Vec3, Vec3]> = [
+      [b0, b1, t1, t0],
+      [b1, b2, t2, t1],
+      [b2, b3, t3, t2],
+      [b3, b0, t0, t3],
+    ];
+    for (const [p0, p1, p2, p3] of sides) {
+      out.push({ a: p0, b: p1, c: p2, baseHex, center, stroke });
+      out.push({ a: p0, b: p2, c: p3, baseHex, center, stroke });
+    }
+  }
+
+  private addOctahedron3D(
+    out: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }>,
+    cx: number,
+    cy: number,
+    cz: number,
+    rx: number,
+    rz: number,
+    sides: number,
+    rotOffset: number,
+    baseHex: string,
+    stroke?: string,
+  ): void {
+    const center: Vec3 = { x: cx, y: cy, z: cz };
+    const top: Vec3 = { x: cx, y: cy, z: cz + rz };
+    const bot: Vec3 = { x: cx, y: cy, z: cz - rz * 0.78 };
+    const ring: Vec3[] = [];
+    for (let i = 0; i < sides; i++) {
+      const ang = rotOffset + (i / sides) * Math.PI * 2;
+      ring.push({ x: cx + Math.cos(ang) * rx, y: cy + Math.sin(ang) * rx, z: cz });
+    }
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      out.push({ a: ring[i], b: ring[j], c: top, baseHex, center, stroke });
+      out.push({ a: ring[j], b: ring[i], c: bot, baseHex, center, stroke });
+    }
+  }
+
+  private drawSpheres3D(
+    ctx: CanvasRenderingContext2D,
+    spheres: Array<{ x: number; y: number; z: number; r: number; lightHex: string; darkHex: string }>,
+    cam: Camera,
+    viewW: number,
+    viewH: number,
+    origin: Vec3,
+  ): void {
+    const sorted = spheres
+      .map((s) => ({
+        ...s,
+        depth: worldDepth(origin.x + s.x, origin.y + s.y, cam) + s.z * 0.14,
+      }))
+      .sort((a, b) => a.depth - b.depth);
+
+    for (const s of sorted) {
+      const p = worldToScreen(origin.x + s.x, origin.y + s.y, origin.z + s.z, cam, viewW, viewH);
+      const rad = s.r * BASE_TILE_W * 0.52 * cam.zoom;
+      const grad = ctx.createRadialGradient(
+        p.x - rad * 0.34,
+        p.y - rad * 0.36,
+        rad * 0.12,
+        p.x,
+        p.y,
+        rad,
+      );
+      grad.addColorStop(0, shadeHexColor(s.lightHex, 1.18));
+      grad.addColorStop(0.55, s.lightHex);
+      grad.addColorStop(1, s.darkHex);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   private drawRock(
     ctx: CanvasRenderingContext2D,
     rock: RockProp,
+    propStyle: PropStyle,
     cam: Camera,
     viewW: number,
     viewH: number,
     pal: Palette,
   ): void {
+    const origin: Vec3 = { x: rock.x, y: rock.y, z: rock.z };
     const p = worldToScreen(rock.x, rock.y, rock.z, cam, viewW, viewH);
-    const r = rock.radius * BASE_TILE_W * 0.55 * cam.zoom;
-    const h = rock.height * BASE_Z_SCALE * cam.zoom;
+    const rScreen = rock.radius * BASE_TILE_W * 0.55 * cam.zoom;
 
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
-    ctx.ellipse(p.x + 2 * cam.zoom, p.y + 2 * cam.zoom, r * 1.15, r * 0.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x + 2.5 * cam.zoom, p.y + 1.8 * cam.zoom, rScreen * 1.15, rScreen * 0.58, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = pal.rockDark;
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y - h * 0.35, r, h * 0.75, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const seedAng = (rock.x * 3.1 + rock.y * 5.7) % (Math.PI * 2);
 
-    ctx.fillStyle = pal.rockLight;
-    ctx.beginPath();
-    ctx.ellipse(p.x - r * 0.18, p.y - h * 0.55, r * 0.72, h * 0.48, -0.2, 0, Math.PI * 2);
-    ctx.fill();
+    if (propStyle === 'sculpted') {
+      const r = rock.radius;
+      const h = rock.height;
+      this.drawSpheres3D(
+        ctx,
+        [
+          { x: 0, y: 0, z: h * 0.45, r: r * 0.92, lightHex: pal.rockLight, darkHex: pal.rockDark },
+          {
+            x: Math.cos(seedAng) * r * 0.42,
+            y: Math.sin(seedAng) * r * 0.42,
+            z: h * 0.3,
+            r: r * 0.62,
+            lightHex: pal.rockLight,
+            darkHex: pal.rockDark,
+          },
+          {
+            x: Math.cos(seedAng + 2.3) * r * 0.35,
+            y: Math.sin(seedAng + 2.3) * r * 0.35,
+            z: h * 0.28,
+            r: r * 0.55,
+            lightHex: pal.rockLight,
+            darkHex: pal.rockDark,
+          },
+        ],
+        cam,
+        viewW,
+        viewH,
+        origin,
+      );
+      return;
+    }
+
+    const tris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
+
+    if (propStyle === 'voxel') {
+      const r = rock.radius;
+      const h = rock.height;
+      this.addBox3D(tris, 0, 0, 0, r * 0.72, r * 0.72, h * 0.95, pal.rockLight);
+      this.addBox3D(tris, r * 0.42, r * 0.18, 0, r * 0.42, r * 0.42, h * 0.58, pal.rockDark);
+      this.addBox3D(tris, -r * 0.22, -r * 0.2, h * 0.95, r * 0.38, r * 0.38, h * 0.38, pal.rockLight);
+    } else if (propStyle === 'origami') {
+      const r = rock.radius * 1.05;
+      const h = rock.height * 1.3;
+      const foldStroke = 'rgba(255,255,255,0.22)';
+      this.addPrism3D(tris, 5, r, r * 0.38, 0, h * 0.75, pal.rockLight, seedAng, 0, 0, r * 0.12, -r * 0.08, foldStroke);
+      this.addPrism3D(tris, 5, r * 0.38, 0, h * 0.75, h * 1.15, pal.rockLight, seedAng + 0.3, r * 0.12, -r * 0.08, r * 0.15, -r * 0.1, foldStroke);
+    } else {
+      // 'poly' — true 3D multi-faceted low-poly boulder
+      const r = rock.radius * 1.08;
+      const h = rock.height * 1.25;
+      const sides = 6;
+      const baseRing: Vec3[] = [];
+      const midRing: Vec3[] = [];
+      for (let i = 0; i < sides; i++) {
+        const ang = seedAng + (i / sides) * Math.PI * 2;
+        const jitter = 0.78 + ((i * 37) % 10) * 0.04;
+        baseRing.push({ x: Math.cos(ang) * r * jitter, y: Math.sin(ang) * r * jitter, z: 0 });
+        midRing.push({
+          x: Math.cos(ang + 0.22) * r * 0.72 * jitter,
+          y: Math.sin(ang + 0.22) * r * 0.72 * jitter,
+          z: h * (0.55 + (i % 2) * 0.16),
+        });
+      }
+      const peak: Vec3 = { x: Math.cos(seedAng) * r * 0.14, y: Math.sin(seedAng) * r * 0.14, z: h * 1.05 };
+      const center: Vec3 = { x: 0, y: 0, z: h * 0.35 };
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        tris.push({ a: baseRing[i], b: baseRing[j], c: midRing[j], baseHex: pal.rockLight, center });
+        tris.push({ a: baseRing[i], b: midRing[j], c: midRing[i], baseHex: pal.rockLight, center });
+        tris.push({ a: midRing[i], b: midRing[j], c: peak, baseHex: pal.rockLight, center });
+      }
+    }
+
+    this.drawPolyTris3D(ctx, tris, cam, viewW, viewH, origin);
   }
 
   private drawTree(
     ctx: CanvasRenderingContext2D,
     tree: TreeProp,
+    propStyle: PropStyle,
     wind: WindState,
     time: number,
     cam: Camera,
@@ -1068,77 +1362,166 @@ export class GameRenderer {
     viewH: number,
     pal: Palette,
   ): void {
+    const origin: Vec3 = { x: tree.x, y: tree.y, z: tree.z };
     const base = worldToScreen(tree.x, tree.y, tree.z, cam, viewW, viewH);
-    const zScale = BASE_Z_SCALE * cam.zoom;
-    const h = tree.height * zScale;
-    const r = tree.canopyRadius * BASE_TILE_W * 0.52 * cam.zoom;
+    const rScreen = tree.canopyRadius * BASE_TILE_W * 0.52 * cam.zoom;
 
-    const sw = worldVecToScreenVec(wind.vx, wind.vy, cam.yaw);
-    const swayAmt = (0.35 + Math.sin(time * 2.4 + tree.swayPhase) * 0.25) * Math.min(2.2, wind.mph * 0.14);
-    const swayX = Math.max(-7, Math.min(7, sw.x * 0.035 * swayAmt)) * cam.zoom;
+    // World-space wind sway so sway rotates naturally with the 3D camera
+    const swayAmt = (0.28 + Math.sin(time * 2.4 + tree.swayPhase) * 0.22) * Math.min(2.0, wind.mph * 0.12);
+    const wLen = Math.hypot(wind.vx, wind.vy) || 1;
+    const swayWX = (wind.vx / wLen) * 0.09 * swayAmt;
+    const swayWY = (wind.vy / wLen) * 0.09 * swayAmt;
 
+    // Grounded contact shadow
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
-    ctx.ellipse(base.x + 4 * cam.zoom, base.y + 2 * cam.zoom, r * 0.95, r * 0.46, 0, 0, Math.PI * 2);
+    ctx.ellipse(base.x + 3.5 * cam.zoom, base.y + 1.8 * cam.zoom, rScreen * 0.95, rScreen * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (tree.kind === 'bush') {
-      ctx.fillStyle = pal.birchDark;
-      ctx.beginPath();
-      ctx.arc(base.x + swayX * 0.3, base.y - h * 0.4, r * 0.85, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.birchLight;
-      ctx.beginPath();
-      ctx.arc(base.x - r * 0.18 + swayX * 0.3, base.y - h * 0.52, r * 0.62, 0, Math.PI * 2);
-      ctx.fill();
+    const h = tree.height;
+    const r = tree.canopyRadius;
+    const rotSeed = tree.swayPhase;
+    const trunkHex = tree.kind === 'birch' ? pal.birchTrunk : pal.trunk;
+    const pineHex = pal.pineLight;
+    const birchHex = pal.birchLight;
+
+    if (propStyle === 'sculpted') {
+      // True 3D volumetric cones (pine) & world-space 3D shaded sphere clusters (birch/bush)
+      if (tree.kind !== 'bush') {
+        const trunkTris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3 }> = [];
+        this.addPrism3D(trunkTris, 6, tree.trunkRadius * 0.85, tree.trunkRadius * 0.55, 0, h * 0.46, trunkHex, rotSeed);
+        this.drawPolyTris3D(ctx, trunkTris, cam, viewW, viewH, origin);
+      }
+
+      if (tree.kind === 'pine') {
+        const tris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3 }> = [];
+        const tiers = [
+          { z0: 0.28, z1: 0.66, rFrac: 0.95, sw: 0.35 },
+          { z0: 0.52, z1: 0.86, rFrac: 0.74, sw: 0.68 },
+          { z0: 0.74, z1: 1.06, rFrac: 0.5, sw: 1.0 },
+        ];
+        for (let i = 0; i < tiers.length; i++) {
+          const t = tiers[i];
+          this.addPrism3D(
+            tris,
+            10,
+            r * t.rFrac,
+            0,
+            h * t.z0,
+            h * t.z1,
+            pineHex,
+            rotSeed + i * 0.4,
+            swayWX * t.sw * 0.4,
+            swayWY * t.sw * 0.4,
+            swayWX * t.sw,
+            swayWY * t.sw,
+          );
+        }
+        this.drawPolyTris3D(ctx, tris, cam, viewW, viewH, origin);
+      } else if (tree.kind === 'bush') {
+        this.drawSpheres3D(
+          ctx,
+          [
+            { x: swayWX * 0.2, y: swayWY * 0.2, z: h * 0.46, r: r * 0.72, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: Math.cos(rotSeed) * r * 0.42, y: Math.sin(rotSeed) * r * 0.42, z: h * 0.34, r: r * 0.54, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: Math.cos(rotSeed + 2.1) * r * 0.42, y: Math.sin(rotSeed + 2.1) * r * 0.42, z: h * 0.36, r: r * 0.52, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: Math.cos(rotSeed + 4.2) * r * 0.38, y: Math.sin(rotSeed + 4.2) * r * 0.38, z: h * 0.32, r: r * 0.48, lightHex: pal.birchLight, darkHex: pal.birchDark },
+          ],
+          cam,
+          viewW,
+          viewH,
+          origin,
+        );
+      } else {
+        // 3D orbiting cluster of 5 plush spheres
+        this.drawSpheres3D(
+          ctx,
+          [
+            { x: swayWX * 0.7, y: swayWY * 0.7, z: h * 0.72, r: r * 0.68, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: swayWX * 0.8 + Math.cos(rotSeed) * r * 0.42, y: swayWY * 0.8 + Math.sin(rotSeed) * r * 0.42, z: h * 0.62, r: r * 0.52, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: swayWX * 0.8 + Math.cos(rotSeed + 2.1) * r * 0.42, y: swayWY * 0.8 + Math.sin(rotSeed + 2.1) * r * 0.42, z: h * 0.64, r: r * 0.5, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: swayWX * 0.8 + Math.cos(rotSeed + 4.2) * r * 0.4, y: swayWY * 0.8 + Math.sin(rotSeed + 4.2) * r * 0.4, z: h * 0.6, r: r * 0.48, lightHex: pal.birchLight, darkHex: pal.birchDark },
+            { x: swayWX * 0.9, y: swayWY * 0.9, z: h * 0.88, r: r * 0.46, lightHex: pal.birchLight, darkHex: pal.birchDark },
+          ],
+          cam,
+          viewW,
+          viewH,
+          origin,
+        );
+      }
       return;
     }
 
-    const trunkW = Math.max(2.5, 4.2 * cam.zoom);
-    ctx.fillStyle = tree.kind === 'birch' ? pal.birchTrunk : pal.trunk;
-    ctx.fillRect(base.x - trunkW * 0.5, base.y - h * 0.42, trunkW, h * 0.44);
+    const tris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
 
-    if (tree.kind === 'pine') {
-      const tiers = [
-        { yOff: 0.32, w: 1.0, hFrac: 0.36 },
-        { yOff: 0.54, w: 0.8, hFrac: 0.34 },
-        { yOff: 0.74, w: 0.56, hFrac: 0.3 },
-      ];
-      for (let i = 0; i < tiers.length; i++) {
-        const t = tiers[i];
-        const tierSway = swayX * ((i + 1) / 3);
-        const yBot = base.y - h * t.yOff;
-        const yTop = yBot - h * t.hFrac;
-        const w = r * t.w;
-
-        ctx.fillStyle = pal.pineLight;
-        ctx.beginPath();
-        ctx.moveTo(base.x + tierSway, yTop);
-        ctx.lineTo(base.x - w + tierSway * 0.5, yBot);
-        ctx.lineTo(base.x + tierSway * 0.5, yBot + w * 0.24);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = pal.pineDark;
-        ctx.beginPath();
-        ctx.moveTo(base.x + tierSway, yTop);
-        ctx.lineTo(base.x + w + tierSway * 0.5, yBot);
-        ctx.lineTo(base.x + tierSway * 0.5, yBot + w * 0.24);
-        ctx.closePath();
-        ctx.fill();
+    if (propStyle === 'voxel') {
+      // True 3D isometric stacked micro-blocks
+      if (tree.kind !== 'bush') {
+        const tw = tree.trunkRadius * 0.85;
+        this.addBox3D(tris, 0, 0, 0, tw, tw, h * 0.42, trunkHex);
+      }
+      if (tree.kind === 'pine') {
+        this.addBox3D(tris, swayWX * 0.3, swayWY * 0.3, h * 0.34, r * 0.72, r * 0.72, h * 0.24, pineHex);
+        this.addBox3D(tris, swayWX * 0.6, swayWY * 0.6, h * 0.58, r * 0.52, r * 0.52, h * 0.24, pineHex);
+        this.addBox3D(tris, swayWX * 0.9, swayWY * 0.9, h * 0.82, r * 0.3, r * 0.3, h * 0.22, pineHex);
+      } else if (tree.kind === 'bush') {
+        this.addBox3D(tris, 0, 0, 0, r * 0.62, r * 0.62, h * 0.62, birchHex);
+        this.addBox3D(tris, r * 0.3, -r * 0.2, 0, r * 0.36, r * 0.36, h * 0.42, pal.birchDark);
+        this.addBox3D(tris, -r * 0.14, r * 0.14, h * 0.62, r * 0.36, r * 0.36, h * 0.28, birchHex);
+      } else {
+        this.addBox3D(tris, swayWX * 0.6, swayWY * 0.6, h * 0.42, r * 0.65, r * 0.65, h * 0.34, birchHex);
+        this.addBox3D(tris, swayWX * 0.7 + r * 0.32, swayWY * 0.7, h * 0.5, r * 0.4, r * 0.4, h * 0.26, birchHex);
+        this.addBox3D(tris, swayWX * 0.8 - r * 0.25, swayWY * 0.8 + r * 0.22, h * 0.54, r * 0.38, r * 0.38, h * 0.26, birchHex);
+        this.addBox3D(tris, swayWX * 0.9, swayWY * 0.9, h * 0.76, r * 0.42, r * 0.42, h * 0.22, birchHex);
+      }
+    } else if (propStyle === 'origami') {
+      // Crisp folded paper-craft 3D geometric diamonds & twisted 4-sided pyramids
+      const foldStroke = 'rgba(255,255,255,0.22)';
+      if (tree.kind !== 'bush') {
+        this.addPrism3D(tris, 4, tree.trunkRadius * 0.8, tree.trunkRadius * 0.45, 0, h * 0.44, trunkHex, rotSeed, 0, 0, 0, 0, 'rgba(0,0,0,0.12)');
+      }
+      if (tree.kind === 'pine') {
+        this.addPrism3D(tris, 4, r * 0.98, 0, h * 0.28, h * 0.72, pineHex, rotSeed, swayWX * 0.2, swayWY * 0.2, swayWX * 0.45, swayWY * 0.45, foldStroke);
+        this.addPrism3D(tris, 4, r * 0.74, 0, h * 0.52, h * 0.94, pineHex, rotSeed + Math.PI / 4, swayWX * 0.45, swayWY * 0.45, swayWX * 0.8, swayWY * 0.8, foldStroke);
+        this.addPrism3D(tris, 4, r * 0.48, 0, h * 0.74, h * 1.12, pineHex, rotSeed + Math.PI / 2, swayWX * 0.7, swayWY * 0.7, swayWX, swayWY, foldStroke);
+      } else if (tree.kind === 'bush') {
+        this.addPrism3D(tris, 6, r * 0.85, 0, 0, h * 0.85, birchHex, rotSeed, 0, 0, swayWX * 0.2, swayWY * 0.2, foldStroke);
+      } else {
+        this.addOctahedron3D(tris, swayWX * 0.65, swayWY * 0.65, h * 0.66, r * 0.88, h * 0.34, 4, rotSeed, birchHex, foldStroke);
+        this.addOctahedron3D(tris, swayWX * 0.9, swayWY * 0.9, h * 0.86, r * 0.52, h * 0.24, 4, rotSeed + Math.PI / 4, birchHex, foldStroke);
       }
     } else {
-      const cy = base.y - h * 0.68;
-      ctx.fillStyle = pal.birchDark;
-      ctx.beginPath();
-      ctx.arc(base.x + swayX * 0.7 + r * 0.14, cy + r * 0.1, r * 0.86, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = pal.birchLight;
-      ctx.beginPath();
-      ctx.arc(base.x + swayX * 0.7 - r * 0.14, cy - r * 0.08, r * 0.78, 0, Math.PI * 2);
-      ctx.fill();
+      // 'poly' — True 3D Low-Poly Faceted trees matching the Angled Mesh terrain!
+      if (tree.kind !== 'bush') {
+        this.addPrism3D(tris, 5, tree.trunkRadius * 0.9, tree.trunkRadius * 0.55, 0, h * 0.45, trunkHex, rotSeed);
+      }
+      if (tree.kind === 'pine') {
+        // 3 stacked 5-sided rotated low-poly pyramids
+        this.addPrism3D(tris, 5, r * 0.98, 0, h * 0.26, h * 0.66, pineHex, rotSeed, swayWX * 0.2, swayWY * 0.2, swayWX * 0.4, swayWY * 0.4);
+        this.addPrism3D(tris, 5, r * 0.78, 0, h * 0.48, h * 0.88, pineHex, rotSeed + 0.62, swayWX * 0.4, swayWY * 0.4, swayWX * 0.75, swayWY * 0.75);
+        this.addPrism3D(tris, 5, r * 0.54, 0, h * 0.7, h * 1.08, pineHex, rotSeed + 1.24, swayWX * 0.7, swayWY * 0.7, swayWX, swayWY);
+      } else if (tree.kind === 'bush') {
+        // Low-poly 7-sided dome
+        this.addPrism3D(tris, 7, r * 0.84, r * 0.46, 0, h * 0.58, birchHex, rotSeed);
+        this.addPrism3D(tris, 7, r * 0.46, 0, h * 0.58, h * 0.88, birchHex, rotSeed + 0.2, 0, 0, swayWX * 0.2, swayWY * 0.2);
+      } else {
+        // Low-poly multi-faceted 3D crystal crown (2 offset 6-sided bipyramids)
+        this.addOctahedron3D(tris, swayWX * 0.65, swayWY * 0.65, h * 0.68, r * 0.82, h * 0.32, 6, rotSeed, birchHex);
+        this.addOctahedron3D(
+          tris,
+          swayWX * 0.85 + Math.cos(rotSeed) * r * 0.26,
+          swayWY * 0.85 + Math.sin(rotSeed) * r * 0.26,
+          h * 0.78,
+          r * 0.56,
+          h * 0.24,
+          6,
+          rotSeed + 0.5,
+          birchHex,
+        );
+      }
     }
+
+    this.drawPolyTris3D(ctx, tris, cam, viewW, viewH, origin);
   }
 
   private drawBasket(

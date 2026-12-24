@@ -2,6 +2,8 @@ export type ThemeMode = 'dusk' | 'autumn' | 'sakura' | 'alpine' | 'morning';
 
 export type TerrainStyle = 'blocks' | 'mesh' | 'hex' | 'contour';
 
+export type PropStyle = 'poly' | 'sculpted' | 'origami' | 'voxel';
+
 export type DiscId = 'driver' | 'midrange' | 'putter';
 
 export type HandStyle = 'backhand' | 'forehand';
@@ -108,6 +110,8 @@ export interface Course {
   width: number;
   height: number;
   cells: TerrainCell[][];
+  /** Smooth (height+1) x (width+1) vertex heightfield matching the low-poly mesh */
+  vertexHeights: number[][];
   tee: Vec3;
   baskets: Basket[];
   trees: TreeProp[];

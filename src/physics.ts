@@ -1,4 +1,4 @@
-import { getCellAt, getTerrainHeightAt } from './courseGen';
+import { getCellAt, getMeshHeightAndNormal, getTerrainHeightAt } from './courseGen';
 import {
   ActiveDisc,
   Course,
@@ -147,8 +147,6 @@ export function stepDiscPhysics(
     if (!d.inFlight) break;
     d.flightTime += subDt;
 
-    const prevX = d.pos.x;
-    const prevY = d.pos.y;
     const groundHere = getTerrainHeightAt(course, d.pos.x, d.pos.y);
     const airborne = d.pos.z > groundHere + 0.04;
 
@@ -279,21 +277,13 @@ export function stepDiscPhysics(
       }
     }
 
-    // Terrain & cliff wall collision
+    // Sloped low-poly mesh terrain collision
     const cell = getCellAt(course, d.pos.x, d.pos.y);
-    const groundZ = cell.elevation * 0.55;
-    const prevGroundZ = getTerrainHeightAt(course, prevX, prevY);
+    const surf = getMeshHeightAndNormal(course, d.pos.x, d.pos.y);
+    const groundZ = surf.z;
 
-    // Hit side of a higher terrace wall while flying low
-    if (groundZ > prevGroundZ + 0.25 && d.pos.z < groundZ - 0.12) {
-      d.pos.x = prevX;
-      d.pos.y = prevY;
-      d.vel.x *= -0.35;
-      d.vel.y *= -0.35;
-      d.vel.z *= 0.5;
-      events.groundSkip = { ...d.pos };
-    } else if (d.pos.z <= groundZ) {
-      if (cell.type === 'water' || cell.elevation === 0) {
+    if (d.pos.z <= groundZ) {
+      if ((cell.type === 'water' || cell.elevation === 0) && groundZ <= 0.06) {
         d.pos.z = 0;
         d.inFlight = false;
         d.hitWater = true;
@@ -321,24 +311,34 @@ export function stepDiscPhysics(
         return events;
       }
 
-      // Land bounce / skip / slide
+      // Land bounce / skip / slide along exact mesh slope normal
       d.pos.z = groundZ;
       const horizSpeed = Math.hypot(d.vel.x, d.vel.y);
       const surfaceFriction =
         cell.type === 'sand' ? 0.34 : cell.type === 'rough' ? 0.55 : d.disc.groundFriction;
+      const vn = d.vel.x * surf.nx + d.vel.y * surf.ny + d.vel.z * surf.nz;
 
-      if (d.groundBounces === 0 && horizSpeed > 4.2 && cell.type !== 'sand') {
-        // Satisfying disc skip on first landing!
-        d.vel.z = Math.min(2.2, Math.abs(d.vel.z) * 0.38 + horizSpeed * 0.08);
-        d.vel.x *= surfaceFriction * 0.92;
-        d.vel.y *= surfaceFriction * 0.92;
+      if (d.groundBounces === 0 && horizSpeed > 4.0 && cell.type !== 'sand') {
+        // Satisfying angled disc skip off the sloped facet!
+        const bounce = Math.min(2.3, Math.abs(vn) * 0.42 + horizSpeed * 0.08);
+        d.vel.x = (d.vel.x - vn * surf.nx) * surfaceFriction * 0.92 + surf.nx * bounce;
+        d.vel.y = (d.vel.y - vn * surf.ny) * surfaceFriction * 0.92 + surf.ny * bounce;
+        d.vel.z = Math.max(0.45, surf.nz * bounce);
         d.groundBounces += 1;
         events.groundSkip = { ...d.pos };
       } else {
-        d.vel.z = 0;
+        // Project velocity onto slope plane and apply gentle downhill slide + friction
+        if (vn < 0) {
+          d.vel.x -= vn * surf.nx;
+          d.vel.y -= vn * surf.ny;
+          d.vel.z -= vn * surf.nz;
+        }
+        d.vel.x += surf.nx * GRAVITY * 0.35 * subDt;
+        d.vel.y += surf.ny * GRAVITY * 0.35 * subDt;
         const slideDamp = Math.pow(surfaceFriction * 0.45, subDt * 6.5);
         d.vel.x *= slideDamp;
         d.vel.y *= slideDamp;
+        d.vel.z = Math.min(0, d.vel.z);
         d.groundBounces += 1;
       }
 

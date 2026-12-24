@@ -43,13 +43,115 @@ function fbm(x: number, y: number, seed: number): number {
   );
 }
 
-export function getTerrainHeightAt(course: Course, wx: number, wy: number): number {
+export function buildVertexHeights(cells: TerrainCell[][], width: number, height: number): number[][] {
+  const vz: number[][] = Array.from({ length: height + 1 }, () => new Array<number>(width + 1).fill(0));
+  for (let vy = 0; vy <= height; vy++) {
+    for (let vx = 0; vx <= width; vx++) {
+      let sum = 0;
+      let landCount = 0;
+      let total = 0;
+      for (let dy = -1; dy <= 0; dy++) {
+        for (let dx = -1; dx <= 0; dx++) {
+          const cx = vx + dx;
+          const cy = vy + dy;
+          if (cx >= 0 && cy >= 0 && cx < width && cy < height) {
+            const e = cells[cy][cx].elevation;
+            sum += e * ELEVATION_STEP;
+            if (e > 0) landCount++;
+            total++;
+          }
+        }
+      }
+      vz[vy][vx] = landCount === 0 ? 0 : landCount < total ? (sum / total) * 0.42 : sum / total;
+    }
+  }
+  return vz;
+}
+
+function sampleMeshSurface(
+  vz: number[][],
+  width: number,
+  height: number,
+  wx: number,
+  wy: number,
+): { z: number; nx: number; ny: number; nz: number } {
   const gx = Math.floor(wx);
   const gy = Math.floor(wy);
-  if (gx < 0 || gy < 0 || gx >= course.width || gy >= course.height) {
-    return 0;
+  if (gx < 0 || gy < 0 || gx >= width || gy >= height) {
+    return { z: 0, nx: 0, ny: 0, nz: 1 };
   }
-  return course.cells[gy][gx].elevation * ELEVATION_STEP;
+  const fx = wx - gx;
+  const fy = wy - gy;
+
+  const z00 = vz[gy][gx];
+  const z10 = vz[gy][gx + 1];
+  const z11 = vz[gy + 1][gx + 1];
+  const z01 = vz[gy + 1][gx];
+
+  let ax: number, ay: number, az: number;
+  let bx: number, by: number, bz: number;
+  let cx: number, cy: number, cz: number;
+
+  if ((gx + gy) % 2 === 0) {
+    // Diagonal (0,0) -> (1,1)
+    if (fx >= fy) {
+      ax = 0; ay = 0; az = z00;
+      bx = 1; by = 0; bz = z10;
+      cx = 1; cy = 1; cz = z11;
+    } else {
+      ax = 0; ay = 0; az = z00;
+      bx = 1; by = 1; bz = z11;
+      cx = 0; cy = 1; cz = z01;
+    }
+  } else {
+    // Diagonal (1,0) -> (0,1)
+    if (fx + fy <= 1) {
+      ax = 0; ay = 0; az = z00;
+      bx = 1; by = 0; bz = z10;
+      cx = 0; cy = 1; cz = z01;
+    } else {
+      ax = 1; ay = 0; az = z10;
+      bx = 1; by = 1; bz = z11;
+      cx = 0; cy = 1; cz = z01;
+    }
+  }
+
+  // Barycentric coordinates in XY for point (fx, fy)
+  const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+  const wA = ((by - cy) * (fx - cx) + (cx - bx) * (fy - cy)) / det;
+  const wB = ((cy - ay) * (fx - cx) + (ax - cx) * (fy - cy)) / det;
+  const wC = 1 - wA - wB;
+  const z = wA * az + wB * bz + wC * cz;
+
+  // Unit triangle normal pointing upward (+z)
+  const ux = bx - ax;
+  const uy = by - ay;
+  const uz = bz - az;
+  const vx2 = cx - ax;
+  const vy2 = cy - ay;
+  const vz2 = cz - az;
+  let nx = uy * vz2 - uz * vy2;
+  let ny = uz * vx2 - ux * vz2;
+  let nz = ux * vy2 - uy * vx2;
+  if (nz < 0) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return { z, nx: nx / len, ny: ny / len, nz: nz / len };
+}
+
+export function getMeshHeightAndNormal(
+  course: Course,
+  wx: number,
+  wy: number,
+): { z: number; nx: number; ny: number; nz: number } {
+  return sampleMeshSurface(course.vertexHeights, course.width, course.height, wx, wy);
+}
+
+export function getTerrainHeightAt(course: Course, wx: number, wy: number): number {
+  return sampleMeshSurface(course.vertexHeights, course.width, course.height, wx, wy).z;
 }
 
 export function getCellAt(course: Course, wx: number, wy: number): TerrainCell {
@@ -186,15 +288,20 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
 
   const candidateTiles = solidTiles.length >= 12 ? solidTiles : [...solidTiles, ...fallbackTiles];
 
+  // Build smooth triangulated vertex heightfield matching the Low-Poly Angled Mesh renderer
+  const vertexHeights = buildVertexHeights(cells, width, height);
+
   // Pick tee near the south-west / lower-front edge of the island for great opening view
   candidateTiles.sort((a, b) => a.x + a.y - (b.x + b.y));
   const teeCandidates = candidateTiles.slice(Math.floor(candidateTiles.length * 0.65));
   const teeTile = rng.pick(teeCandidates.length > 0 ? teeCandidates : candidateTiles);
   cells[teeTile.y][teeTile.x].type = 'tee';
+  const teeX = teeTile.x + 0.5;
+  const teeY = teeTile.y + 0.5;
   const tee: Vec3 = {
-    x: teeTile.x + 0.5,
-    y: teeTile.y + 0.5,
-    z: cells[teeTile.y][teeTile.x].elevation * ELEVATION_STEP,
+    x: teeX,
+    y: teeY,
+    z: sampleMeshSurface(vertexHeights, width, height, teeX, teeY).z,
   };
 
   // Pick 5 well-spaced baskets across the island
@@ -261,7 +368,7 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
       emoji: palette.emoji,
       x: spot.x,
       y: spot.y,
-      z: cells[gy][gx].elevation * ELEVATION_STEP,
+      z: sampleMeshSurface(vertexHeights, width, height, spot.x, spot.y).z,
       sunk: false,
       strokesToSink: 0,
       sinkOrder: 0,
@@ -315,7 +422,7 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
       trees.push({
         x: wx,
         y: wy,
-        z: cell.elevation * ELEVATION_STEP,
+        z: sampleMeshSurface(vertexHeights, width, height, wx, wy).z,
         kind,
         height: kind === 'pine' ? rng.range(1.65, 2.35) : kind === 'birch' ? rng.range(1.4, 1.95) : rng.range(0.55, 0.8),
         canopyRadius: kind === 'pine' ? rng.range(0.48, 0.68) : kind === 'birch' ? rng.range(0.52, 0.72) : rng.range(0.36, 0.48),
@@ -338,7 +445,7 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
     rocks.push({
       x: wx,
       y: wy,
-      z: cells[t.y][t.x].elevation * ELEVATION_STEP,
+      z: sampleMeshSurface(vertexHeights, width, height, wx, wy).z,
       radius: rng.range(0.22, 0.36),
       height: rng.range(0.2, 0.34),
     });
@@ -364,6 +471,7 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
     width,
     height,
     cells,
+    vertexHeights,
     tee,
     baskets,
     trees,

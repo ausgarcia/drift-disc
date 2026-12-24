@@ -25,6 +25,7 @@ import {
   DiscId,
   HandStyle,
   Particle,
+  PropStyle,
   ReleaseAngle,
   TerrainStyle,
   ThemeMode,
@@ -52,9 +53,16 @@ const btnSound = document.getElementById('btn-sound')!;
 const btnMenu = document.getElementById('btn-menu')!;
 const btnHand = document.getElementById('btn-hand')!;
 const btnTerrainStyle = document.getElementById('btn-terrain-style')!;
+const btnPropStyle = document.getElementById('btn-prop-style')!;
+const btnThrowInfo = document.getElementById('btn-throw-info')!;
 
 const menuModal = document.getElementById('menu-modal')!;
+const throwGuideModal = document.getElementById('throw-guide-modal')!;
 const summaryModal = document.getElementById('summary-modal')!;
+const throwPopover = document.getElementById('throw-popover')!;
+const elThrowPopoverTitle = document.getElementById('throw-popover-title')!;
+const elThrowPopoverBadge = document.getElementById('throw-popover-badge')!;
+const elThrowPopoverBody = document.getElementById('throw-popover-body')!;
 const elSummaryBadge = document.getElementById('summary-badge')!;
 const elSummaryScore = document.getElementById('summary-score')!;
 const elSummarySub = document.getElementById('summary-sub')!;
@@ -79,7 +87,7 @@ const THEME_META_COLOR: Record<ThemeMode, string> = {
   morning: '#8cc7d8',
 };
 
-const TERRAIN_ORDER: TerrainStyle[] = ['blocks', 'mesh', 'hex', 'contour'];
+const TERRAIN_ORDER: TerrainStyle[] = ['mesh', 'blocks', 'hex', 'contour'];
 const TERRAIN_LABELS: Record<TerrainStyle, string> = {
   blocks: 'Stepped Blocks',
   mesh: 'Low-Poly Angled Mesh',
@@ -87,14 +95,57 @@ const TERRAIN_LABELS: Record<TerrainStyle, string> = {
   contour: 'Smooth Contours',
 };
 
+const PROP_ORDER: PropStyle[] = ['poly', 'sculpted', 'origami', 'voxel'];
+const PROP_LABELS: Record<PropStyle, string> = {
+  poly: 'Low-Poly 3D',
+  sculpted: 'Sculpted 3D Clusters',
+  origami: 'Origami 3D',
+  voxel: '3D Voxel',
+};
+
+const THROW_DESCRIPTIONS: Record<
+  HandStyle | ReleaseAngle,
+  { title: string; badge: string; body: string }
+> = {
+  backhand: {
+    title: 'Backhand (RHBH)',
+    badge: 'Turns Right → Fades Left',
+    body: 'Standard throw: drifts slightly right at high speed, then finishes with a predictable left fade as it slows down.',
+  },
+  forehand: {
+    title: 'Forehand (RHFH)',
+    badge: 'Turns Left → Fades Right',
+    body: 'Mirrors backhand flight: turns left early, then fades right at the end. Ideal for curving right around trees.',
+  },
+  hyzer: {
+    title: 'Hyzer Release',
+    badge: 'Outside Edge Down',
+    body: 'Holds a smooth sweeping arc toward your fade side (left on Backhand, right on Forehand). Resists turning over in headwinds.',
+  },
+  flat: {
+    title: 'Flat Release',
+    badge: 'Natural S-Curve',
+    body: 'Level flight plate lets the disc follow its natural flight numbers for maximum glide and the straightest overall carry.',
+  },
+  anhyzer: {
+    title: 'Anhyzer Release',
+    badge: 'Outside Edge Up',
+    body: 'Bends early toward your turn side (right on Backhand, left on Forehand) before flattening out. Great for bending around obstacles.',
+  },
+};
+
 const DISC_GRAB_RADIUS = 52;
 
 const params = new URLSearchParams(window.location.search);
 const urlStyle = params.get('style') as ThemeMode | null;
 const urlTerrain = params.get('terrain') as TerrainStyle | null;
+const urlProps = params.get('props') as PropStyle | null;
 let theme: ThemeMode = urlStyle && THEME_ORDER.includes(urlStyle) ? urlStyle : getTheme();
 let terrainStyle: TerrainStyle =
-  urlTerrain && TERRAIN_ORDER.includes(urlTerrain) ? urlTerrain : 'blocks';
+  urlTerrain && TERRAIN_ORDER.includes(urlTerrain) ? urlTerrain : 'mesh';
+let propStyle: PropStyle =
+  urlProps && PROP_ORDER.includes(urlProps) ? urlProps : 'poly';
+let popoverTimer: number | null = null;
 let course: Course = generateCourse('daily');
 let lie: Vec3 = { ...course.tee };
 let lastSafeLie: Vec3 = { ...course.tee };
@@ -457,6 +508,7 @@ canvas.addEventListener('pointerdown', (e) => {
     aim.previewPoints = [];
     aim.pullScreenX = e.clientX;
     aim.pullScreenY = e.clientY;
+    hideThrowPopover();
     sound.haptic('light');
   } else {
     activeDragMode = 'rotate';
@@ -593,11 +645,33 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+function showThrowPopover(key: HandStyle | ReleaseAngle): void {
+  const info = THROW_DESCRIPTIONS[key];
+  elThrowPopoverTitle.textContent = info.title;
+  elThrowPopoverBadge.textContent = info.badge;
+  elThrowPopoverBody.textContent = info.body;
+  throwPopover.classList.remove('hidden');
+  if (popoverTimer !== null) window.clearTimeout(popoverTimer);
+  popoverTimer = window.setTimeout(() => {
+    throwPopover.classList.add('hidden');
+    popoverTimer = null;
+  }, 4200);
+}
+
+function hideThrowPopover(): void {
+  throwPopover.classList.add('hidden');
+  if (popoverTimer !== null) {
+    window.clearTimeout(popoverTimer);
+    popoverTimer = null;
+  }
+}
+
 // --- UI Button Bindings ---
 btnHand.addEventListener('click', () => {
   hand = hand === 'backhand' ? 'forehand' : 'backhand';
   sound.playClick();
   updateHud();
+  showThrowPopover(hand);
 });
 
 document.querySelectorAll<HTMLButtonElement>('.angle-btn').forEach((btn) => {
@@ -607,7 +681,33 @@ document.querySelectorAll<HTMLButtonElement>('.angle-btn').forEach((btn) => {
     releaseAngle = next;
     sound.playClick();
     updateHud();
+    showThrowPopover(next);
   });
+});
+
+document.getElementById('btn-close-popover')!.addEventListener('click', () => {
+  sound.playClick();
+  hideThrowPopover();
+});
+
+btnThrowInfo.addEventListener('click', () => {
+  sound.playClick();
+  hideThrowPopover();
+  throwGuideModal.classList.remove('hidden');
+});
+
+document.getElementById('btn-close-throw-guide')!.addEventListener('click', () => {
+  sound.playClick();
+  throwGuideModal.classList.add('hidden');
+});
+
+document.getElementById('btn-throw-guide-ok')!.addEventListener('click', () => {
+  sound.playClick();
+  throwGuideModal.classList.add('hidden');
+});
+
+throwGuideModal.addEventListener('click', (e) => {
+  if (e.target === throwGuideModal) throwGuideModal.classList.add('hidden');
 });
 
 btnOverview.addEventListener('click', () => {
@@ -673,6 +773,15 @@ btnTerrainStyle.addEventListener('click', () => {
   terrainStyle = TERRAIN_ORDER[nextIdx];
   btnTerrainStyle.textContent = `Terrain: ${TERRAIN_LABELS[terrainStyle]}`;
   showToast(`Terrain: ${TERRAIN_LABELS[terrainStyle]}`, 1600);
+});
+
+btnPropStyle.textContent = `Props: ${PROP_LABELS[propStyle]}`;
+btnPropStyle.addEventListener('click', () => {
+  sound.playClick();
+  const nextIdx = (PROP_ORDER.indexOf(propStyle) + 1) % PROP_ORDER.length;
+  propStyle = PROP_ORDER[nextIdx];
+  btnPropStyle.textContent = `Props: ${PROP_LABELS[propStyle]}`;
+  showToast(`Props: ${PROP_LABELS[propStyle]}`, 1600);
 });
 
 document.getElementById('btn-summary-practice')!.addEventListener('click', () => {
@@ -779,6 +888,7 @@ function loop(now: number): void {
     cam,
     theme,
     terrainStyle,
+    propStyle,
     timeSec,
     lie,
     activeDisc,

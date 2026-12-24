@@ -81,6 +81,16 @@
       <!-- Aim hint pill -->
       <div class="aim-hint" id="aim-hint">Drag disc to throw • Drag outside to rotate</div>
 
+      <!-- Throw-type live pop-up description -->
+      <div class="throw-popover hidden" id="throw-popover" role="status" aria-live="polite">
+        <div class="throw-popover-head">
+          <span class="throw-popover-title" id="throw-popover-title">Flat Release</span>
+          <span class="throw-popover-badge" id="throw-popover-badge">S-Curve</span>
+          <button class="throw-popover-close" id="btn-close-popover" aria-label="Close">&times;</button>
+        </div>
+        <p class="throw-popover-body" id="throw-popover-body"></p>
+      </div>
+
       <!-- Bottom controls: Release Shaping + Disc Bag -->
       <footer class="hud-bottom" id="hud-bottom">
         <div class="shape-bar">
@@ -94,6 +104,8 @@
             <button class="angle-btn active" data-angle="flat">Flat</button>
             <button class="angle-btn" data-angle="anhyzer">Anhyzer</button>
           </div>
+
+          <button class="info-pill-btn" id="btn-throw-info" title="Throw types guide" aria-label="Throw types guide">?</button>
         </div>
 
         <div class="disc-bag" id="disc-bag" role="group" aria-label="Disc bag"></div>
@@ -114,7 +126,8 @@
             <button class="primary-btn" id="btn-play-daily">Play Daily Island</button>
             <button class="secondary-btn" id="btn-play-practice">New Practice Island</button>
             <button class="secondary-btn" id="btn-restart-round">Restart Current Island</button>
-            <button class="secondary-btn" id="btn-terrain-style">Terrain: Stepped Blocks</button>
+            <button class="secondary-btn" id="btn-terrain-style">Terrain: Low-Poly Angled Mesh</button>
+            <button class="secondary-btn" id="btn-prop-style">Props: Low-Poly 3D</button>
           </div>
 
           <div class="guide-box">
@@ -125,6 +138,44 @@
               <li><strong>Hyzer / Anhyzer:</strong> Tilt the disc to bend around trees or fight crosswinds.</li>
               <li><strong>Headwind:</strong> Increases turn &amp; lift. <strong>Tailwind:</strong> Adds distance &amp; earlier fade.</li>
             </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Throw Types Guide Modal -->
+      <div class="modal-backdrop hidden" id="throw-guide-modal">
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>Throw Types</h2>
+            <button class="close-btn" id="btn-close-throw-guide" aria-label="Close">&times;</button>
+          </div>
+          <p class="modal-sub">
+            The aim line shows your disc's natural flight without wind — read the wind compass and shape your throw to compensate.
+          </p>
+          <div class="throw-guide-list">
+            <div class="throw-guide-item">
+              <div class="throw-guide-row"><strong>Backhand (RHBH)</strong><span class="tg-badge">Curves Right → Left</span></div>
+              <p>Turns slightly right at high speed, then finishes with a strong left fade as it slows down.</p>
+            </div>
+            <div class="throw-guide-item">
+              <div class="throw-guide-row"><strong>Forehand (RHFH)</strong><span class="tg-badge">Curves Left → Right</span></div>
+              <p>Mirrors backhand flight: turns left early, then fades right at the end. Great for right-bending lines.</p>
+            </div>
+            <div class="throw-guide-item">
+              <div class="throw-guide-row"><strong>Hyzer</strong><span class="tg-badge">Outside Edge Down</span></div>
+              <p>Holds a sweeping curve toward your fade side (left on Backhand, right on Forehand). Predictable and resists turning over in headwinds.</p>
+            </div>
+            <div class="throw-guide-item">
+              <div class="throw-guide-row"><strong>Flat</strong><span class="tg-badge">Level Flight Plate</span></div>
+              <p>Lets the disc's natural flight numbers shine — subtle S-curve with maximum glide and straightest overall carry.</p>
+            </div>
+            <div class="throw-guide-item">
+              <div class="throw-guide-row"><strong>Anhyzer</strong><span class="tg-badge">Outside Edge Up</span></div>
+              <p>Bends early toward your turn side (right on Backhand, left on Forehand) before flattening out. Ideal for wrapping around trees or riding tailwinds.</p>
+            </div>
+          </div>
+          <div class="menu-actions" style="margin-top: 12px;">
+            <button class="primary-btn" id="btn-throw-guide-ok">Got it</button>
           </div>
         </div>
       </div>

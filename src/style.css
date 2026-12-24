@@ -605,3 +605,132 @@ body,
   text-align: left;
   white-space: pre-wrap;
 }
+
+/* Throw info button & live pop-up description */
+.info-pill-btn {
+  width: 38px;
+  min-width: 38px;
+  border-radius: 14px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-glass);
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 800;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.info-pill-btn:hover,
+.info-pill-btn:active {
+  color: var(--text-main);
+  border-color: var(--accent);
+}
+
+.throw-popover {
+  position: fixed;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 146px);
+  left: 12px;
+  right: 12px;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 11px 14px;
+  border-radius: 16px;
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--border-glass);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  z-index: 16;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.throw-popover.hidden {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+}
+
+.throw-popover-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.throw-popover-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.throw-popover-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--btn-active);
+  color: var(--accent);
+}
+
+.throw-popover-close {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.throw-popover-body {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-muted);
+}
+
+.throw-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.throw-guide-item {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--btn-bg);
+  border: 1px solid var(--border-glass);
+}
+
+.throw-guide-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+
+.tg-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--btn-active);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.throw-guide-item p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
