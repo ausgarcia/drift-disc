@@ -1,5 +1,7 @@
 export type ThemeMode = 'dusk' | 'autumn' | 'sakura' | 'alpine' | 'morning';
 
+export type TerrainStyle = 'blocks' | 'mesh' | 'hex' | 'contour';
+
 export type DiscId = 'driver' | 'midrange' | 'putter';
 
 export type HandStyle = 'backhand' | 'forehand';

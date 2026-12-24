@@ -1,7 +1,7 @@
 import { sound } from './audio';
 import { generateCourse, getTerrainHeightAt } from './courseGen';
 import { DISC_ORDER, DISCS } from './discs';
-import { createThrownDisc, predictFlightArc, stepDiscPhysics } from './physics';
+import { createThrownDisc, predictFlightArc, stepDiscPhysics, THROW_RELEASE_HEIGHT } from './physics';
 import {
   AimState,
   Camera,
@@ -26,6 +26,7 @@ import {
   HandStyle,
   Particle,
   ReleaseAngle,
+  TerrainStyle,
   ThemeMode,
   Vec3,
 } from './types';
@@ -50,6 +51,7 @@ const btnTheme = document.getElementById('btn-theme')!;
 const btnSound = document.getElementById('btn-sound')!;
 const btnMenu = document.getElementById('btn-menu')!;
 const btnHand = document.getElementById('btn-hand')!;
+const btnTerrainStyle = document.getElementById('btn-terrain-style')!;
 
 const menuModal = document.getElementById('menu-modal')!;
 const summaryModal = document.getElementById('summary-modal')!;
@@ -77,10 +79,22 @@ const THEME_META_COLOR: Record<ThemeMode, string> = {
   morning: '#8cc7d8',
 };
 
+const TERRAIN_ORDER: TerrainStyle[] = ['blocks', 'mesh', 'hex', 'contour'];
+const TERRAIN_LABELS: Record<TerrainStyle, string> = {
+  blocks: 'Stepped Blocks',
+  mesh: 'Low-Poly Angled Mesh',
+  hex: 'Hexagonal Terraces',
+  contour: 'Smooth Contours',
+};
+
 const DISC_GRAB_RADIUS = 52;
 
-const urlStyle = new URLSearchParams(window.location.search).get('style') as ThemeMode | null;
+const params = new URLSearchParams(window.location.search);
+const urlStyle = params.get('style') as ThemeMode | null;
+const urlTerrain = params.get('terrain') as TerrainStyle | null;
 let theme: ThemeMode = urlStyle && THEME_ORDER.includes(urlStyle) ? urlStyle : getTheme();
+let terrainStyle: TerrainStyle =
+  urlTerrain && TERRAIN_ORDER.includes(urlTerrain) ? urlTerrain : 'blocks';
 let course: Course = generateCourse('daily');
 let lie: Vec3 = { ...course.tee };
 let lastSafeLie: Vec3 = { ...course.tee };
@@ -421,7 +435,14 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   const canAim = !activeDisc?.inFlight && pendingResetTimer === null;
-  const discScreen = worldToScreen(lie.x, lie.y, lie.z + 0.08, cam, window.innerWidth, window.innerHeight);
+  const discScreen = worldToScreen(
+    lie.x,
+    lie.y,
+    lie.z + THROW_RELEASE_HEIGHT,
+    cam,
+    window.innerWidth,
+    window.innerHeight,
+  );
   const distToDisc = Math.hypot(e.clientX - discScreen.x, e.clientY - discScreen.y);
 
   activeDragPointerId = e.pointerId;
@@ -483,13 +504,20 @@ canvas.addEventListener('pointermove', (e) => {
   if (activeDragMode === 'rotate') {
     const dx = e.clientX - rotateLastX;
     rotateLastX = e.clientX;
-    // Consistent, smooth horizontal drag-to-rotate around the current camera pivot
-    cam.targetYaw += dx * 0.0085;
+    // Inverted horizontal drag-to-rotate so dragging feels natural
+    cam.targetYaw -= dx * 0.0085;
     return;
   }
 
   if (activeDragMode === 'aim') {
-    const discScreen = worldToScreen(lie.x, lie.y, lie.z + 0.08, cam, window.innerWidth, window.innerHeight);
+    const discScreen = worldToScreen(
+      lie.x,
+      lie.y,
+      lie.z + THROW_RELEASE_HEIGHT,
+      cam,
+      window.innerWidth,
+      window.innerHeight,
+    );
     const pullX = e.clientX - discScreen.x;
     const pullY = e.clientY - discScreen.y;
     const pullDist = Math.hypot(pullX, pullY);
@@ -638,6 +666,15 @@ document.getElementById('btn-restart-round')!.addEventListener('click', () => {
   loadCourse(course.mode, course.seed);
 });
 
+btnTerrainStyle.textContent = `Terrain: ${TERRAIN_LABELS[terrainStyle]}`;
+btnTerrainStyle.addEventListener('click', () => {
+  sound.playClick();
+  const nextIdx = (TERRAIN_ORDER.indexOf(terrainStyle) + 1) % TERRAIN_ORDER.length;
+  terrainStyle = TERRAIN_ORDER[nextIdx];
+  btnTerrainStyle.textContent = `Terrain: ${TERRAIN_LABELS[terrainStyle]}`;
+  showToast(`Terrain: ${TERRAIN_LABELS[terrainStyle]}`, 1600);
+});
+
 document.getElementById('btn-summary-practice')!.addEventListener('click', () => {
   sound.playClick();
   loadCourse('practice', nextPracticeSeed());
@@ -741,6 +778,7 @@ function loop(now: number): void {
     course,
     cam,
     theme,
+    terrainStyle,
     timeSec,
     lie,
     activeDisc,

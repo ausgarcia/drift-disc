@@ -1,10 +1,12 @@
 import { ELEVATION_STEP, getTerrainHeightAt } from './courseGen';
+import { THROW_RELEASE_HEIGHT } from './physics';
 import {
   ActiveDisc,
   Basket,
   Course,
   Particle,
   RockProp,
+  TerrainStyle,
   ThemeMode,
   TileType,
   TreeProp,
@@ -298,6 +300,15 @@ const TILE_EDGES: ReadonlyArray<{
   { cA: 3, cB: 0, dx: -1, dy: 0 }, // West
 ];
 
+function shadeHexColor(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  const num = parseInt(clean, 16);
+  const r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 255) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 255) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((num & 255) * factor)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 export class GameRenderer {
   private windRibbons: WindRibbon[] = [];
 
@@ -343,6 +354,7 @@ export class GameRenderer {
     course: Course,
     cam: Camera,
     theme: ThemeMode,
+    terrainStyle: TerrainStyle,
     time: number,
     lie: Vec3,
     activeDisc: ActiveDisc | null,
@@ -351,11 +363,6 @@ export class GameRenderer {
     selectedDiscColor: string,
   ): void {
     const pal = PALETTES[theme];
-    const tw = BASE_TILE_W * cam.zoom;
-    const th = BASE_TILE_H * cam.zoom;
-    const zs = BASE_Z_SCALE * cam.zoom;
-    const cos = Math.cos(cam.yaw);
-    const sin = Math.sin(cam.yaw);
 
     // 1. Background ocean gradient
     const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
@@ -379,148 +386,15 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Precompute which of the 4 cardinal tile edges face the camera at current cam.yaw
-    const visibleEdges = TILE_EDGES.map((e) => {
-      const rnx = e.dx * cos - e.dy * sin;
-      const rny = e.dx * sin + e.dy * cos;
-      return {
-        ...e,
-        facing: rnx + rny,
-        sideX: rnx - rny,
-      };
-    }).filter((e) => e.facing > 0.001);
-
-    // 2. Collect and depth-sort terrain tiles back-to-front for arbitrary camera yaw
-    const tiles: Array<{ x: number; y: number; depth: number }> = [];
-    for (let y = 0; y < course.height; y++) {
-      for (let x = 0; x < course.width; x++) {
-        if (course.cells[y][x].elevation === 0) continue;
-        tiles.push({ x, y, depth: worldDepth(x + 0.5, y + 0.5, cam) });
-      }
-    }
-    tiles.sort((a, b) => a.depth - b.depth);
-
-    for (const { x, y } of tiles) {
-      const cell = course.cells[y][x];
-      const zTop = cell.elevation * ELEVATION_STEP;
-      const pCenter = worldToScreen(x + 0.5, y + 0.5, zTop, cam, viewW, viewH);
-
-      // Frustum cull
-      if (
-        pCenter.x < -tw * 1.6 ||
-        pCenter.x > viewW + tw * 1.6 ||
-        pCenter.y < -zs * 5.5 ||
-        pCenter.y > viewH + zs * 5.5
-      ) {
-        continue;
-      }
-
-      const c0 = worldToScreen(x, y, zTop, cam, viewW, viewH);
-      const c1 = worldToScreen(x + 1, y, zTop, cam, viewW, viewH);
-      const c2 = worldToScreen(x + 1, y + 1, zTop, cam, viewW, viewH);
-      const c3 = worldToScreen(x, y + 1, zTop, cam, viewW, viewH);
-      const corners = [c0, c1, c2, c3];
-
-      // Shoreline foam ripple if adjacent to water on any visible side
-      const nearWater = visibleEdges.some((e) => {
-        const nx = x + e.dx;
-        const ny = y + e.dy;
-        return nx < 0 || ny < 0 || nx >= course.width || ny >= course.height || course.cells[ny][nx].elevation === 0;
-      });
-      if (nearWater) {
-        const w0 = worldToScreen(x, y, 0, cam, viewW, viewH);
-        const w1 = worldToScreen(x + 1, y, 0, cam, viewW, viewH);
-        const w2 = worldToScreen(x + 1, y + 1, 0, cam, viewW, viewH);
-        const w3 = worldToScreen(x, y + 1, 0, cam, viewW, viewH);
-        const wc = worldToScreen(x + 0.5, y + 0.5, 0, cam, viewW, viewH);
-        const pulse = 1.07 + Math.sin(time * 2.1 + x * 0.6 + y * 0.5) * 0.05;
-        ctx.fillStyle = pal.waterShore;
-        ctx.beginPath();
-        ctx.moveTo(wc.x + (w0.x - wc.x) * pulse, wc.y + (w0.y - wc.y) * pulse);
-        ctx.lineTo(wc.x + (w1.x - wc.x) * pulse, wc.y + (w1.y - wc.y) * pulse);
-        ctx.lineTo(wc.x + (w2.x - wc.x) * pulse, wc.y + (w2.y - wc.y) * pulse);
-        ctx.lineTo(wc.x + (w3.x - wc.x) * pulse, wc.y + (w3.y - wc.y) * pulse);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Draw front-facing cliff walls
-      const cliffMaxH = zTop * zs + 6 * cam.zoom;
-      for (const edge of visibleEdges) {
-        const nx = x + edge.dx;
-        const ny = y + edge.dy;
-        const neighborElev =
-          nx >= 0 && ny >= 0 && nx < course.width && ny < course.height
-            ? course.cells[ny][nx].elevation
-            : 0;
-        if (neighborElev >= cell.elevation) continue;
-
-        const drop = Math.min(
-          cliffMaxH,
-          (cell.elevation - neighborElev) * ELEVATION_STEP * zs + (neighborElev === 0 ? 5 * cam.zoom : 1.5),
-        );
-        const pA = corners[edge.cA];
-        const pB = corners[edge.cB];
-        const isLeft = edge.sideX < 0;
-        ctx.fillStyle =
-          cell.type === 'sand'
-            ? isLeft
-              ? pal.sandCliffLeft
-              : pal.sandCliffRight
-            : isLeft
-              ? pal.cliffLeft
-              : pal.cliffRight;
-
-        ctx.beginPath();
-        ctx.moveTo(pA.x, pA.y);
-        ctx.lineTo(pB.x, pB.y);
-        ctx.lineTo(pB.x, pB.y + drop);
-        ctx.lineTo(pA.x, pA.y + drop);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Top diamond face (with tiny same-color stroke to prevent subpixel seams at arbitrary yaw)
-      const fillCol = this.tileColor(cell.type, cell.elevation, pal);
-      ctx.fillStyle = fillCol;
-      ctx.strokeStyle = fillCol;
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.moveTo(c0.x, c0.y);
-      ctx.lineTo(c1.x, c1.y);
-      ctx.lineTo(c2.x, c2.y);
-      ctx.lineTo(c3.x, c3.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Subtle checkerboard mowing texture on fairways
-      if (cell.type === 'fairway' && (x + y) % 2 === 0) {
-        ctx.fillStyle = theme === 'dusk' ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.08)';
-        ctx.fill();
-      }
-
-      // Tee pad outline detail
-      if (cell.type === 'tee') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.38)';
-        ctx.lineWidth = Math.max(1, 1.4 * cam.zoom);
-        ctx.beginPath();
-        ctx.moveTo(pCenter.x + (c0.x - pCenter.x) * 0.65, pCenter.y + (c0.y - pCenter.y) * 0.65);
-        ctx.lineTo(pCenter.x + (c1.x - pCenter.x) * 0.65, pCenter.y + (c1.y - pCenter.y) * 0.65);
-        ctx.lineTo(pCenter.x + (c2.x - pCenter.x) * 0.65, pCenter.y + (c2.y - pCenter.y) * 0.65);
-        ctx.lineTo(pCenter.x + (c3.x - pCenter.x) * 0.65, pCenter.y + (c3.y - pCenter.y) * 0.65);
-        ctx.closePath();
-        ctx.stroke();
-      }
-
-      // Putting green circle ring
-      if (cell.type === 'green') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-        ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
-        ctx.beginPath();
-        ctx.ellipse(pCenter.x, pCenter.y, tw * 0.36, th * 0.36, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
+    // 2. Render terrain according to chosen geometry style
+    if (terrainStyle === 'mesh') {
+      this.renderMeshTerrain(ctx, viewW, viewH, course, cam, theme, time, pal);
+    } else if (terrainStyle === 'hex') {
+      this.renderHexTerrain(ctx, viewW, viewH, course, cam, theme, time, pal);
+    } else if (terrainStyle === 'contour') {
+      this.renderContourTerrain(ctx, viewW, viewH, course, cam, theme, time, pal);
+    } else {
+      this.renderBlocksTerrain(ctx, viewW, viewH, course, cam, theme, time, pal);
     }
 
     // 3. Draw aim preview arc
@@ -575,6 +449,567 @@ export class GameRenderer {
 
     // 6. Floating wind ribbons across the island
     this.drawWindRibbons(ctx, course.wind, cam, viewW, viewH, pal);
+  }
+
+  private renderBlocksTerrain(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    course: Course,
+    cam: Camera,
+    theme: ThemeMode,
+    time: number,
+    pal: Palette,
+  ): void {
+    const tw = BASE_TILE_W * cam.zoom;
+    const th = BASE_TILE_H * cam.zoom;
+    const zs = BASE_Z_SCALE * cam.zoom;
+    const cos = Math.cos(cam.yaw);
+    const sin = Math.sin(cam.yaw);
+
+    const visibleEdges = TILE_EDGES.map((e) => {
+      const rnx = e.dx * cos - e.dy * sin;
+      const rny = e.dx * sin + e.dy * cos;
+      return {
+        ...e,
+        facing: rnx + rny,
+        sideX: rnx - rny,
+      };
+    }).filter((e) => e.facing > 0.001);
+
+    const tiles: Array<{ x: number; y: number; depth: number }> = [];
+    for (let y = 0; y < course.height; y++) {
+      for (let x = 0; x < course.width; x++) {
+        if (course.cells[y][x].elevation === 0) continue;
+        tiles.push({ x, y, depth: worldDepth(x + 0.5, y + 0.5, cam) });
+      }
+    }
+    tiles.sort((a, b) => a.depth - b.depth);
+
+    for (const { x, y } of tiles) {
+      const cell = course.cells[y][x];
+      const zTop = cell.elevation * ELEVATION_STEP;
+      const pCenter = worldToScreen(x + 0.5, y + 0.5, zTop, cam, viewW, viewH);
+
+      if (
+        pCenter.x < -tw * 1.6 ||
+        pCenter.x > viewW + tw * 1.6 ||
+        pCenter.y < -zs * 5.5 ||
+        pCenter.y > viewH + zs * 5.5
+      ) {
+        continue;
+      }
+
+      const c0 = worldToScreen(x, y, zTop, cam, viewW, viewH);
+      const c1 = worldToScreen(x + 1, y, zTop, cam, viewW, viewH);
+      const c2 = worldToScreen(x + 1, y + 1, zTop, cam, viewW, viewH);
+      const c3 = worldToScreen(x, y + 1, zTop, cam, viewW, viewH);
+      const corners = [c0, c1, c2, c3];
+
+      const nearWater = visibleEdges.some((e) => {
+        const nx = x + e.dx;
+        const ny = y + e.dy;
+        return nx < 0 || ny < 0 || nx >= course.width || ny >= course.height || course.cells[ny][nx].elevation === 0;
+      });
+      if (nearWater) {
+        const w0 = worldToScreen(x, y, 0, cam, viewW, viewH);
+        const w1 = worldToScreen(x + 1, y, 0, cam, viewW, viewH);
+        const w2 = worldToScreen(x + 1, y + 1, 0, cam, viewW, viewH);
+        const w3 = worldToScreen(x, y + 1, 0, cam, viewW, viewH);
+        const wc = worldToScreen(x + 0.5, y + 0.5, 0, cam, viewW, viewH);
+        const pulse = 1.07 + Math.sin(time * 2.1 + x * 0.6 + y * 0.5) * 0.05;
+        ctx.fillStyle = pal.waterShore;
+        ctx.beginPath();
+        ctx.moveTo(wc.x + (w0.x - wc.x) * pulse, wc.y + (w0.y - wc.y) * pulse);
+        ctx.lineTo(wc.x + (w1.x - wc.x) * pulse, wc.y + (w1.y - wc.y) * pulse);
+        ctx.lineTo(wc.x + (w2.x - wc.x) * pulse, wc.y + (w2.y - wc.y) * pulse);
+        ctx.lineTo(wc.x + (w3.x - wc.x) * pulse, wc.y + (w3.y - wc.y) * pulse);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      const cliffMaxH = zTop * zs + 6 * cam.zoom;
+      for (const edge of visibleEdges) {
+        const nx = x + edge.dx;
+        const ny = y + edge.dy;
+        const neighborElev =
+          nx >= 0 && ny >= 0 && nx < course.width && ny < course.height
+            ? course.cells[ny][nx].elevation
+            : 0;
+        if (neighborElev >= cell.elevation) continue;
+
+        const drop = Math.min(
+          cliffMaxH,
+          (cell.elevation - neighborElev) * ELEVATION_STEP * zs + (neighborElev === 0 ? 5 * cam.zoom : 1.5),
+        );
+        const pA = corners[edge.cA];
+        const pB = corners[edge.cB];
+        const isLeft = edge.sideX < 0;
+        ctx.fillStyle =
+          cell.type === 'sand'
+            ? isLeft
+              ? pal.sandCliffLeft
+              : pal.sandCliffRight
+            : isLeft
+              ? pal.cliffLeft
+              : pal.cliffRight;
+
+        ctx.beginPath();
+        ctx.moveTo(pA.x, pA.y);
+        ctx.lineTo(pB.x, pB.y);
+        ctx.lineTo(pB.x, pB.y + drop);
+        ctx.lineTo(pA.x, pA.y + drop);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      const fillCol = this.tileColor(cell.type, cell.elevation, pal);
+      ctx.fillStyle = fillCol;
+      ctx.strokeStyle = fillCol;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(c0.x, c0.y);
+      ctx.lineTo(c1.x, c1.y);
+      ctx.lineTo(c2.x, c2.y);
+      ctx.lineTo(c3.x, c3.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (cell.type === 'fairway' && (x + y) % 2 === 0) {
+        ctx.fillStyle = theme !== 'morning' ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.08)';
+        ctx.fill();
+      }
+
+      if (cell.type === 'tee') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+        ctx.lineWidth = Math.max(1, 1.4 * cam.zoom);
+        ctx.beginPath();
+        ctx.moveTo(pCenter.x + (c0.x - pCenter.x) * 0.65, pCenter.y + (c0.y - pCenter.y) * 0.65);
+        ctx.lineTo(pCenter.x + (c1.x - pCenter.x) * 0.65, pCenter.y + (c1.y - pCenter.y) * 0.65);
+        ctx.lineTo(pCenter.x + (c2.x - pCenter.x) * 0.65, pCenter.y + (c2.y - pCenter.y) * 0.65);
+        ctx.lineTo(pCenter.x + (c3.x - pCenter.x) * 0.65, pCenter.y + (c3.y - pCenter.y) * 0.65);
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      if (cell.type === 'green') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+        ctx.beginPath();
+        ctx.ellipse(pCenter.x, pCenter.y, tw * 0.36, th * 0.36, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private renderMeshTerrain(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    course: Course,
+    cam: Camera,
+    _theme: ThemeMode,
+    time: number,
+    pal: Palette,
+  ): void {
+    const tw = BASE_TILE_W * cam.zoom;
+    const th = BASE_TILE_H * cam.zoom;
+    const w = course.width;
+    const h = course.height;
+
+    // Build smooth heightfield vertex grid (w+1) x (h+1)
+    const vz: number[][] = Array.from({ length: h + 1 }, () => new Array<number>(w + 1).fill(0));
+    for (let vy = 0; vy <= h; vy++) {
+      for (let vx = 0; vx <= w; vx++) {
+        let sum = 0;
+        let landCount = 0;
+        let total = 0;
+        for (let dy = -1; dy <= 0; dy++) {
+          for (let dx = -1; dx <= 0; dx++) {
+            const cx = vx + dx;
+            const cy = vy + dy;
+            if (cx >= 0 && cy >= 0 && cx < w && cy < h) {
+              const e = course.cells[cy][cx].elevation;
+              sum += e * ELEVATION_STEP;
+              if (e > 0) landCount++;
+              total++;
+            }
+          }
+        }
+        // Keep coastline vertices sloping cleanly to water level
+        vz[vy][vx] = landCount === 0 ? 0 : landCount < total ? (sum / total) * 0.42 : sum / total;
+      }
+    }
+
+    // Light direction in world space (angled sunlit directional light for crisp low-poly facets)
+    const sunX = -0.58;
+    const sunY = -0.35;
+    const sunZ = 0.74;
+
+    interface Tri {
+      v0: Vec3;
+      v1: Vec3;
+      v2: Vec3;
+      depth: number;
+      color: string;
+      isShore: boolean;
+      tileType: TileType;
+      cx: number;
+      cy: number;
+      cz: number;
+    }
+
+    const tris: Tri[] = [];
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const z00 = vz[y][x];
+        const z10 = vz[y][x + 1];
+        const z11 = vz[y + 1][x + 1];
+        const z01 = vz[y + 1][x];
+        if (z00 === 0 && z10 === 0 && z11 === 0 && z01 === 0) continue;
+
+        const cell = course.cells[y][x];
+        const baseHex =
+          cell.elevation === 0
+            ? pal.sand
+            : this.tileColor(cell.type, cell.elevation, pal);
+
+        const p00: Vec3 = { x, y, z: z00 };
+        const p10: Vec3 = { x: x + 1, y, z: z10 };
+        const p11: Vec3 = { x: x + 1, y: y + 1, z: z11 };
+        const p01: Vec3 = { x, y: y + 1, z: z01 };
+
+        const pairs: Array<[Vec3, Vec3, Vec3]> =
+          (x + y) % 2 === 0
+            ? [
+                [p00, p10, p11],
+                [p00, p11, p01],
+              ]
+            : [
+                [p00, p10, p01],
+                [p10, p11, p01],
+              ];
+
+        for (const [a, b, c] of pairs) {
+          if (a.z === 0 && b.z === 0 && c.z === 0) continue;
+          // 3D normal via cross product
+          const ux = b.x - a.x;
+          const uy = b.y - a.y;
+          const uz = b.z - a.z;
+          const vx2 = c.x - a.x;
+          const vy2 = c.y - a.y;
+          const vz2 = c.z - a.z;
+          let nx = uy * vz2 - uz * vy2;
+          let ny = uz * vx2 - ux * vz2;
+          let nz = ux * vy2 - uy * vx2;
+          if (nz < 0) {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+          }
+          const len = Math.hypot(nx, ny, nz) || 1;
+          nx /= len;
+          ny /= len;
+          nz /= len;
+
+          const ndotl = nx * sunX + ny * sunY + nz * sunZ;
+          const slopeSteep = 1 - nz;
+          // Steep cliffs shift slightly toward rocky cliff tone, gentle slopes get crisp low-poly facet lighting
+          const facetColor =
+            slopeSteep > 0.42 && cell.type !== 'sand'
+              ? shadeHexColor(pal.cliffLeft, 0.85 + Math.max(0, ndotl) * 0.55)
+              : shadeHexColor(baseHex, 0.72 + Math.max(0, ndotl) * 0.46);
+
+          const cx = (a.x + b.x + c.x) / 3;
+          const cy = (a.y + b.y + c.y) / 3;
+          const cz = (a.z + b.z + c.z) / 3;
+
+          tris.push({
+            v0: a,
+            v1: b,
+            v2: c,
+            depth: worldDepth(cx, cy, cam),
+            color: facetColor,
+            isShore: a.z === 0 || b.z === 0 || c.z === 0,
+            tileType: cell.type,
+            cx,
+            cy,
+            cz,
+          });
+        }
+      }
+    }
+
+    tris.sort((a, b) => a.depth - b.depth);
+
+    // Subtle animated shoreline foam ring under coast triangles
+    ctx.strokeStyle = pal.waterShore;
+    ctx.lineWidth = Math.max(1.5, 2.4 * cam.zoom);
+    for (const t of tris) {
+      if (!t.isShore) continue;
+      const pulse = 1 + Math.sin(time * 2.1 + t.cx * 0.7 + t.cy * 0.5) * 0.03;
+      const s0 = worldToScreen(t.v0.x, t.v0.y, 0, cam, viewW, viewH);
+      const s1 = worldToScreen(t.v1.x, t.v1.y, 0, cam, viewW, viewH);
+      const s2 = worldToScreen(t.v2.x, t.v2.y, 0, cam, viewW, viewH);
+      if (t.v0.z === 0 && t.v1.z === 0) {
+        ctx.beginPath();
+        ctx.moveTo(s0.x, s0.y * pulse);
+        ctx.lineTo(s1.x, s1.y * pulse);
+        ctx.stroke();
+      } else if (t.v1.z === 0 && t.v2.z === 0) {
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y);
+        ctx.lineTo(s2.x, s2.y);
+        ctx.stroke();
+      } else if (t.v2.z === 0 && t.v0.z === 0) {
+        ctx.beginPath();
+        ctx.moveTo(s2.x, s2.y);
+        ctx.lineTo(s0.x, s0.y);
+        ctx.stroke();
+      }
+    }
+
+    for (const t of tris) {
+      const s0 = worldToScreen(t.v0.x, t.v0.y, t.v0.z, cam, viewW, viewH);
+      const s1 = worldToScreen(t.v1.x, t.v1.y, t.v1.z, cam, viewW, viewH);
+      const s2 = worldToScreen(t.v2.x, t.v2.y, t.v2.z, cam, viewW, viewH);
+
+      if (
+        Math.max(s0.x, s1.x, s2.x) < -tw ||
+        Math.min(s0.x, s1.x, s2.x) > viewW + tw ||
+        Math.max(s0.y, s1.y, s2.y) < -th * 3 ||
+        Math.min(s0.y, s1.y, s2.y) > viewH + th * 3
+      ) {
+        continue;
+      }
+
+      ctx.fillStyle = t.color;
+      ctx.strokeStyle = t.color;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(s0.x, s0.y);
+      ctx.lineTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Draw crisp tee pad & putting green rings on top of mesh
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const cell = course.cells[y][x];
+        if (cell.type !== 'green' && cell.type !== 'tee') continue;
+        const z = cell.elevation * ELEVATION_STEP;
+        const pc = worldToScreen(x + 0.5, y + 0.5, z + 0.02, cam, viewW, viewH);
+        if (cell.type === 'green') {
+          ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = Math.max(1, 1.4 * cam.zoom);
+          ctx.beginPath();
+          ctx.ellipse(pc.x, pc.y, tw * 0.36, th * 0.36, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (cell.type === 'tee') {
+          ctx.fillStyle = pal.tee;
+          ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+          ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+          ctx.beginPath();
+          ctx.ellipse(pc.x, pc.y, tw * 0.28, th * 0.28, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  private renderHexTerrain(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    course: Course,
+    cam: Camera,
+    theme: ThemeMode,
+    time: number,
+    pal: Palette,
+  ): void {
+    const tw = BASE_TILE_W * cam.zoom;
+    const th = BASE_TILE_H * cam.zoom;
+    const zs = BASE_Z_SCALE * cam.zoom;
+
+    const tiles: Array<{ x: number; y: number; depth: number }> = [];
+    for (let y = 0; y < course.height; y++) {
+      for (let x = 0; x < course.width; x++) {
+        if (course.cells[y][x].elevation === 0) continue;
+        tiles.push({ x, y, depth: worldDepth(x + 0.5, y + 0.5, cam) });
+      }
+    }
+    tiles.sort((a, b) => a.depth - b.depth);
+
+    const hexR = 0.6;
+    for (const { x, y } of tiles) {
+      const cell = course.cells[y][x];
+      const zTop = cell.elevation * ELEVATION_STEP;
+      const cx = x + 0.5;
+      const cy = y + 0.5;
+      const pc = worldToScreen(cx, cy, zTop, cam, viewW, viewH);
+
+      if (pc.x < -tw * 1.5 || pc.x > viewW + tw * 1.5 || pc.y < -zs * 5 || pc.y > viewH + zs * 5) {
+        continue;
+      }
+
+      const pts: Vec2[] = [];
+      for (let i = 0; i < 6; i++) {
+        const ang = (i * Math.PI) / 3 + Math.PI / 6;
+        pts.push(
+          worldToScreen(cx + Math.cos(ang) * hexR, cy + Math.sin(ang) * hexR, zTop, cam, viewW, viewH),
+        );
+      }
+
+      const cliffH = zTop * zs + 6 * cam.zoom;
+
+      // Shoreline foam under elevation-1 hexes
+      if (cell.elevation === 1) {
+        const pw = worldToScreen(cx, cy, 0, cam, viewW, viewH);
+        const pulse = 1.12 + Math.sin(time * 2 + x + y) * 0.04;
+        ctx.fillStyle = pal.waterShore;
+        ctx.beginPath();
+        ctx.ellipse(pw.x, pw.y, tw * 0.52 * pulse, th * 0.52 * pulse, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw front-facing hex side walls (edges whose midpoint is below center in screen Y)
+      for (let i = 0; i < 6; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % 6];
+        const midY = (a.y + b.y) * 0.5;
+        if (midY <= pc.y + 0.5) continue;
+        const midX = (a.x + b.x) * 0.5;
+        const isLeft = midX < pc.x;
+        ctx.fillStyle =
+          cell.type === 'sand'
+            ? isLeft
+              ? pal.sandCliffLeft
+              : pal.sandCliffRight
+            : isLeft
+              ? pal.cliffLeft
+              : pal.cliffRight;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineTo(b.x, b.y + cliffH);
+        ctx.lineTo(a.x, a.y + cliffH);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Hex top face
+      const fillCol = this.tileColor(cell.type, cell.elevation, pal);
+      ctx.fillStyle = fillCol;
+      ctx.strokeStyle = theme !== 'morning' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < 6; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      if (cell.type === 'green') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+        ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+        ctx.beginPath();
+        ctx.ellipse(pc.x, pc.y, tw * 0.34, th * 0.34, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private renderContourTerrain(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    course: Course,
+    cam: Camera,
+    _theme: ThemeMode,
+    time: number,
+    pal: Palette,
+  ): void {
+    const tw = BASE_TILE_W * cam.zoom;
+    const th = BASE_TILE_H * cam.zoom;
+    const zs = BASE_Z_SCALE * cam.zoom;
+
+    // Render smooth organic layered topographic slabs tier-by-tier (elevation 1 -> 4)
+    for (let elev = 1; elev <= 4; elev++) {
+      const zTop = elev * ELEVATION_STEP;
+      const slabDrop = ELEVATION_STEP * zs + (elev === 1 ? 6 * cam.zoom : 2 * cam.zoom);
+
+      // Collect tiles at or above this elevation
+      const layerCells: Array<{ x: number; y: number; type: TileType; isTop: boolean }> = [];
+      for (let y = 0; y < course.height; y++) {
+        for (let x = 0; x < course.width; x++) {
+          const c = course.cells[y][x];
+          if (c.elevation >= elev) {
+            layerCells.push({ x, y, type: c.type, isTop: c.elevation === elev });
+          }
+        }
+      }
+      if (layerCells.length === 0) continue;
+
+      // Shoreline foam around tier 1
+      if (elev === 1) {
+        const pulse = 1.06 + Math.sin(time * 2) * 0.03;
+        ctx.fillStyle = pal.waterShore;
+        for (const c of layerCells) {
+          const pw = worldToScreen(c.x + 0.5, c.y + 0.5, 0, cam, viewW, viewH);
+          ctx.beginPath();
+          ctx.ellipse(pw.x, pw.y, tw * 0.68 * pulse, th * 0.68 * pulse, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Pass 1: Rounded cliff skirt underneath this contour layer
+      for (const c of layerCells) {
+        const p = worldToScreen(c.x + 0.5, c.y + 0.5, zTop, cam, viewW, viewH);
+        ctx.fillStyle = c.type === 'sand' && c.isTop ? pal.sandCliffRight : pal.cliffRight;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + slabDrop, tw * 0.58, th * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(p.x - tw * 0.58, p.y, tw * 1.16, slabDrop);
+      }
+
+      // Pass 2: Soft topographic rim highlight
+      for (const c of layerCells) {
+        const p = worldToScreen(c.x + 0.5, c.y + 0.5, zTop, cam, viewW, viewH);
+        ctx.fillStyle = c.type === 'sand' && c.isTop ? pal.sandCliffLeft : pal.cliffLeft;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 2.5 * cam.zoom, tw * 0.58, th * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Pass 3: Smooth organic grass/sand contour top surface
+      for (const c of layerCells) {
+        const p = worldToScreen(c.x + 0.5, c.y + 0.5, zTop, cam, viewW, viewH);
+        ctx.fillStyle = this.tileColor(c.type, elev, pal);
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, tw * 0.58, th * 0.58, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (c.isTop && c.type === 'green') {
+          ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, tw * 0.36, th * 0.36, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (c.isTop && c.type === 'tee') {
+          ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+          ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, tw * 0.28, th * 0.28, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
   }
 
   private tileColor(type: TileType, elevation: number, pal: Palette): string {
@@ -801,10 +1236,27 @@ export class GameRenderer {
     pal: Palette,
     aim: AimState,
   ): void {
-    const p = worldToScreen(lie.x, lie.y, lie.z + 0.08, cam, viewW, viewH);
+    const pGround = worldToScreen(lie.x, lie.y, lie.z + 0.02, cam, viewW, viewH);
+    const p = worldToScreen(lie.x, lie.y, lie.z + THROW_RELEASE_HEIGHT, cam, viewW, viewH);
     const z = cam.zoom;
 
-    // Visible interactive grab halo around the disc so user knows where to drag to throw
+    // Ground lie shadow + subtle vertical stem showing standing release height
+    ctx.fillStyle = pal.shadow;
+    ctx.beginPath();
+    ctx.ellipse(pGround.x, pGround.y, 7 * z, 3.6 * z, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = Math.max(1, 1.3 * z);
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(pGround.x, pGround.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // Visible interactive grab halo around the standing-height disc
     const grabR = 34;
     const pulse = 0.94 + 0.06 * Math.sin(time * 3.2);
     ctx.save();
@@ -815,7 +1267,7 @@ export class GameRenderer {
     ctx.fill();
 
     ctx.strokeStyle = aim.dragging ? pal.aimDot : color;
-    ctx.globalAlpha = aim.dragging ? 0.9 : 0.65;
+    ctx.globalAlpha = aim.dragging ? 0.9 : 0.68;
     ctx.lineWidth = aim.dragging ? 2.2 : 1.6;
     ctx.setLineDash(aim.dragging ? [] : [5, 5]);
     ctx.lineDashOffset = -time * 12;
@@ -843,16 +1295,12 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    ctx.fillStyle = pal.shadow;
-    ctx.beginPath();
-    ctx.ellipse(p.x + 1.5 * z, p.y + 2 * z, 7.2 * z, 3.8 * z, 0, 0, Math.PI * 2);
-    ctx.fill();
-
+    // Disc body at standing release height
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, 7.2 * z, 3.8 * z, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.72)';
     ctx.lineWidth = Math.max(1, 1.3 * z);
     ctx.stroke();
   }

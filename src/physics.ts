@@ -20,6 +20,7 @@ export interface StepEvents {
 }
 
 const GRAVITY = 9.4;
+export const THROW_RELEASE_HEIGHT = 0.78;
 
 export function createThrownDisc(
   origin: Vec3,
@@ -39,10 +40,10 @@ export function createThrownDisc(
   if (releaseAngle === 'hyzer') initBank = -0.52 * handSign;
   else if (releaseAngle === 'anhyzer') initBank = 0.52 * handSign;
 
-  const vz = launchSpeed * disc.launchLift * (0.85 + 0.22 * clampedPower);
+  const vz = launchSpeed * disc.launchLift * 0.82 * (0.85 + 0.22 * clampedPower);
 
   return {
-    pos: { x: origin.x, y: origin.y, z: origin.z + 0.36 },
+    pos: { x: origin.x, y: origin.y, z: origin.z + THROW_RELEASE_HEIGHT },
     vel: {
       x: Math.cos(aimAngle) * launchSpeed,
       y: Math.sin(aimAngle) * launchSpeed,
@@ -56,7 +57,7 @@ export function createThrownDisc(
     inFlight: true,
     groundBounces: 0,
     flightTime: 0,
-    trail: [{ x: origin.x, y: origin.y, z: origin.z + 0.36 }],
+    trail: [{ x: origin.x, y: origin.y, z: origin.z + THROW_RELEASE_HEIGHT }],
     hitWater: false,
     sunkBasketId: null,
   };
