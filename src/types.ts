@@ -1,4 +1,4 @@
-export type ThemeMode = 'dusk' | 'morning';
+export type ThemeMode = 'dusk' | 'autumn' | 'sakura' | 'alpine' | 'morning';
 
 export type DiscId = 'driver' | 'midrange' | 'putter';
 

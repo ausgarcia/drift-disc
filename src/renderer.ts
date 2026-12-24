@@ -31,6 +31,8 @@ export interface AimState {
   aimAngle: number;
   power: number;
   previewPoints: Vec3[];
+  pullScreenX: number;
+  pullScreenY: number;
 }
 
 interface Palette {
@@ -88,6 +90,87 @@ const PALETTES: Record<ThemeMode, Palette> = {
     windRibbon: 'rgba(205, 230, 255, 0.34)',
     aimDot: '#ffe79e',
     aimGround: 'rgba(255, 231, 158, 0.28)',
+  },
+  autumn: {
+    bgTop: '#161b24',
+    bgBottom: '#24313d',
+    waterRipple: 'rgba(235, 195, 145, 0.15)',
+    waterShore: 'rgba(245, 208, 160, 0.26)',
+    fairway: ['#6d7a46', '#7d8a4f', '#8e9958', '#a3a862'],
+    rough: ['#4e5934', '#59653b', '#667342', '#73804b'],
+    green: '#95a85c',
+    sand: '#d4b383',
+    tee: '#c97e4a',
+    cliffLeft: '#4a3a33',
+    cliffRight: '#362924',
+    sandCliffLeft: '#967c5a',
+    sandCliffRight: '#755f44',
+    pineLight: '#c96b38',
+    pineDark: '#964724',
+    birchLight: '#e3a646',
+    birchDark: '#ba7c29',
+    trunk: '#593b2e',
+    birchTrunk: '#d9cfc1',
+    rockLight: '#8c837a',
+    rockDark: '#635c55',
+    shadow: 'rgba(18, 12, 8, 0.36)',
+    windRibbon: 'rgba(255, 224, 178, 0.36)',
+    aimDot: '#ffe49c',
+    aimGround: 'rgba(255, 224, 156, 0.3)',
+  },
+  sakura: {
+    bgTop: '#1a1629',
+    bgBottom: '#2c2545',
+    waterRipple: 'rgba(245, 195, 225, 0.16)',
+    waterShore: 'rgba(255, 210, 232, 0.26)',
+    fairway: ['#49786b', '#548779', '#619687', '#70a697'],
+    rough: ['#335952', '#3c665e', '#46736a', '#508076'],
+    green: '#75b5a2',
+    sand: '#dfd0c2',
+    tee: '#d99892',
+    cliffLeft: '#453c59',
+    cliffRight: '#332b45',
+    sandCliffLeft: '#a6968c',
+    sandCliffRight: '#85776f',
+    pineLight: '#e08ca7',
+    pineDark: '#b86582',
+    birchLight: '#f5b8cc',
+    birchDark: '#cf8ca4',
+    trunk: '#593d47',
+    birchTrunk: '#e3d8dc',
+    rockLight: '#968fa6',
+    rockDark: '#6f6980',
+    shadow: 'rgba(14, 10, 24, 0.36)',
+    windRibbon: 'rgba(255, 214, 230, 0.38)',
+    aimDot: '#fff0c2',
+    aimGround: 'rgba(255, 240, 194, 0.3)',
+  },
+  alpine: {
+    bgTop: '#0d1826',
+    bgBottom: '#172e45',
+    waterRipple: 'rgba(175, 220, 255, 0.18)',
+    waterShore: 'rgba(205, 238, 255, 0.3)',
+    fairway: ['#366b70', '#427d82', '#529194', '#c9dce3'],
+    rough: ['#244d54', '#2c5b63', '#366a73', '#a9c4cf'],
+    green: '#69aba8',
+    sand: '#b5c2c9',
+    tee: '#c99363',
+    cliffLeft: '#354554',
+    cliffRight: '#24313d',
+    sandCliffLeft: '#7d8a94',
+    sandCliffRight: '#5e6a73',
+    pineLight: '#2c635c',
+    pineDark: '#1c4540',
+    birchLight: '#8ab8b5',
+    birchDark: '#5b8a87',
+    trunk: '#4d3b32',
+    birchTrunk: '#dde5eb',
+    rockLight: '#8899a8',
+    rockDark: '#5f6f7d',
+    shadow: 'rgba(5, 12, 20, 0.38)',
+    windRibbon: 'rgba(215, 240, 255, 0.4)',
+    aimDot: '#ffe8a3',
+    aimGround: 'rgba(255, 232, 163, 0.3)',
   },
   morning: {
     bgTop: '#8cc7d8',
@@ -478,7 +561,7 @@ export class GameRenderer {
     } else {
       items.push({
         depth: worldDepth(lie.x, lie.y, cam) + 0.05,
-        draw: () => this.drawRestingDisc(ctx, lie, selectedDiscColor, time, cam, viewW, viewH, pal),
+        draw: () => this.drawRestingDisc(ctx, lie, selectedDiscColor, time, cam, viewW, viewH, pal, aim),
       });
     }
 
@@ -641,7 +724,7 @@ export class GameRenderer {
     if (!basket.sunk) {
       const pulse = 0.85 + 0.15 * Math.sin(time * 3 + basket.id);
       ctx.strokeStyle = basket.color;
-      ctx.globalAlpha = theme === 'dusk' ? 0.55 * pulse : 0.45 * pulse;
+      ctx.globalAlpha = theme !== 'morning' ? 0.55 * pulse : 0.45 * pulse;
       ctx.lineWidth = 2 * z;
       ctx.beginPath();
       ctx.ellipse(base.x, base.y, 13 * z * pulse, 6.5 * z * pulse, 0, 0, Math.PI * 2);
@@ -716,18 +799,49 @@ export class GameRenderer {
     viewW: number,
     viewH: number,
     pal: Palette,
+    aim: AimState,
   ): void {
     const p = worldToScreen(lie.x, lie.y, lie.z + 0.08, cam, viewW, viewH);
     const z = cam.zoom;
 
-    const pulse = 0.8 + 0.2 * Math.sin(time * 4);
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.5 * pulse;
-    ctx.lineWidth = 1.8 * z;
+    // Visible interactive grab halo around the disc so user knows where to drag to throw
+    const grabR = 34;
+    const pulse = 0.94 + 0.06 * Math.sin(time * 3.2);
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = aim.dragging ? 0.2 : 0.1;
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y + 1 * z, 11 * z * pulse, 5.5 * z * pulse, 0, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, grabR * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = aim.dragging ? pal.aimDot : color;
+    ctx.globalAlpha = aim.dragging ? 0.9 : 0.65;
+    ctx.lineWidth = aim.dragging ? 2.2 : 1.6;
+    ctx.setLineDash(aim.dragging ? [] : [5, 5]);
+    ctx.lineDashOffset = -time * 12;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, grabR * pulse, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // Slingshot pull tether when actively aiming
+    if (aim.dragging && aim.power > 0.02) {
+      ctx.save();
+      ctx.strokeStyle = pal.aimDot;
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(aim.pullScreenX, aim.pullScreenY);
+      ctx.stroke();
+
+      ctx.fillStyle = pal.aimDot;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(aim.pullScreenX, aim.pullScreenY, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
@@ -936,7 +1050,8 @@ export function drawWindCompass(
 
   ctx.clearRect(0, 0, w, h);
 
-  ctx.strokeStyle = theme === 'dusk' ? 'rgba(205, 225, 255, 0.25)' : 'rgba(25, 45, 65, 0.2)';
+  const isDark = theme !== 'morning';
+  ctx.strokeStyle = isDark ? 'rgba(205, 225, 255, 0.25)' : 'rgba(25, 45, 65, 0.2)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -949,7 +1064,7 @@ export function drawWindCompass(
   ctx.translate(cx, cy);
   ctx.rotate(ang);
 
-  ctx.strokeStyle = theme === 'dusk' ? '#7fd4ff' : '#1b7a9e';
+  ctx.strokeStyle = isDark ? '#7fd4ff' : '#1b7a9e';
   ctx.lineWidth = 2.6;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -957,7 +1072,7 @@ export function drawWindCompass(
   ctx.lineTo(r * 0.58, 0);
   ctx.stroke();
 
-  ctx.fillStyle = theme === 'dusk' ? '#7fd4ff' : '#1b7a9e';
+  ctx.fillStyle = isDark ? '#7fd4ff' : '#1b7a9e';
   ctx.beginPath();
   ctx.moveTo(r * 0.72, 0);
   ctx.lineTo(r * 0.22, -4.8);

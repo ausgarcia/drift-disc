@@ -16,13 +16,15 @@ const DEFAULT_STATE: StoredState = {
   practiceCount: 0,
 };
 
+const VALID_THEMES: ReadonlyArray<ThemeMode> = ['dusk', 'autumn', 'sakura', 'alpine', 'morning'];
+
 function load(): StoredState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_STATE };
     const parsed = JSON.parse(raw) as Partial<StoredState>;
     return {
-      theme: parsed.theme === 'morning' ? 'morning' : 'dusk',
+      theme: VALID_THEMES.includes(parsed.theme as ThemeMode) ? (parsed.theme as ThemeMode) : 'dusk',
       muted: Boolean(parsed.muted),
       dailyBest: parsed.dailyBest ?? {},
       practiceCount: parsed.practiceCount ?? 0,
