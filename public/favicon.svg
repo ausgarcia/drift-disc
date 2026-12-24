@@ -1,0 +1,23 @@
+<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#112236"/>
+      <stop offset="100%" stop-color="#09131f"/>
+    </linearGradient>
+    <linearGradient id="disc4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff8a75"/>
+      <stop offset="100%" stop-color="#e84b5b"/>
+    </linearGradient>
+  </defs>
+  <rect width="200" height="200" rx="44" fill="url(#bg4)"/>
+  <path d="M18,142 C64,162 138,144 182,92" fill="none" stroke="#4cd3a5" stroke-width="6" stroke-linecap="round" stroke-opacity="0.85"/>
+  <path d="M16,118 C66,136 132,118 184,64" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" stroke-opacity="0.65"/>
+  <g transform="translate(100,94) rotate(-20)">
+    <ellipse cx="0" cy="7" rx="68" ry="30" fill="#a82a3b"/>
+    <ellipse cx="0" cy="0" rx="68" ry="29" fill="url(#disc4)"/>
+    <polygon points="-58,-4 0,-26 12,2 -44,12" fill="#ffffff" fill-opacity="0.16"/>
+    <polygon points="0,-26 58,-4 44,12 12,2" fill="#ffe1c4" fill-opacity="0.12"/>
+    <ellipse cx="0" cy="-2" rx="44" ry="17" fill="none" stroke="#ffe5d9" stroke-width="2.5" stroke-opacity="0.8"/>
+    <ellipse cx="0" cy="-2" rx="18" ry="7" fill="#f5b74c"/>
+  </g>
+</svg>

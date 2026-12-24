@@ -4,21 +4,51 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Curved flight arc -->
+    <!-- Mint & Sky sweeping wind ribbons (Option 4: Drift Disc Emblem) -->
     <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M24,70 Q44,32 76,40"
-        android:strokeColor="#ffe79e"
+        android:pathData="M21,70 C39,79 68,72 87,51"
+        android:strokeColor="#4CD3A5"
+        android:strokeWidth="3.4"
         android:strokeLineCap="round"
-        android:strokeWidth="3.5" />
-    <!-- Flying disc -->
+        android:strokeAlpha="0.9" />
     <path
-        android:fillColor="#d94d3d"
-        android:pathData="M56,41 a18,8.5 0 1,0 36,0 a18,8.5 0 1,0 -36,0" />
-    <path
-        android:fillColor="#ff7b6b"
-        android:pathData="M56,38.5 a18,8 0 1,0 36,0 a18,8 0 1,0 -36,0" />
-    <path
-        android:fillColor="#ffd3cc"
-        android:pathData="M64,37 a7,2.6 0 1,0 14,0 a7,2.6 0 1,0 -14,0" />
+        android:pathData="M20,60 C40,68 66,61 88,39"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.3"
+        android:strokeLineCap="round"
+        android:strokeAlpha="0.72" />
+
+    <!-- Tilted faceted coral disc centered in Android adaptive safe zone -->
+    <group
+        android:translateX="54"
+        android:translateY="52"
+        android:rotation="-20">
+        <!-- Underside rim depth -->
+        <path
+            android:fillColor="#A82A3B"
+            android:pathData="M-27,3 A27,12 0 1,0 27,3 A27,12 0 1,0 -27,3 Z" />
+        <!-- Coral flight plate -->
+        <path
+            android:fillColor="#FF7568"
+            android:pathData="M-27,0 A27,11.5 0 1,0 27,0 A27,11.5 0 1,0 -27,0 Z" />
+        <!-- Low-poly faceted sheen -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.18"
+            android:pathData="M-23,-1.5 L0,-10.5 L5,1 L-17,5 Z" />
+        <path
+            android:fillColor="#FFE1C4"
+            android:fillAlpha="0.14"
+            android:pathData="M0,-10.5 L23,-1.5 L17,5 L5,1 Z" />
+        <!-- Inner stamp ring -->
+        <path
+            android:pathData="M-17.5,-0.8 A17.5,6.8 0 1,0 17.5,-0.8 A17.5,6.8 0 1,0 -17.5,-0.8 Z"
+            android:strokeColor="#FFE5D9"
+            android:strokeWidth="1.2"
+            android:strokeAlpha="0.85" />
+        <!-- Warm golden center stamp -->
+        <path
+            android:fillColor="#F5B74C"
+            android:pathData="M-7.2,-0.8 A7.2,2.8 0 1,0 7.2,-0.8 A7.2,2.8 0 1,0 -7.2,-0.8 Z" />
+    </group>
 </vector>

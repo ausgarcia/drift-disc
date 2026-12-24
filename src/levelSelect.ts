@@ -303,7 +303,7 @@ export function createLevelSelect(
       ctx.fill();
     }
 
-    // Draw web connection threads (only between unlocked nodes or to 1-hop fog-peek nodes)
+    // Draw cozy matte trail threads (only between unlocked nodes or to 1-hop fog-peek nodes)
     for (const lvl of CAMPAIGN_LEVELS) {
       if (!unlocked.has(lvl.id)) continue;
       const p1 = worldToMapScreen(lvl.mapX, lvl.mapY, w, h);
@@ -315,23 +315,31 @@ export function createLevelSelect(
         if (!nextUnlocked && !nextPeek) continue;
 
         const p2 = worldToMapScreen(nextLvl.mapX, nextLvl.mapY, w, h);
-        const zColor = ZONES[nextLvl.zone].color;
 
         ctx.save();
         if (nextUnlocked) {
           const bothCleared = completed.has(lvl.id) && completed.has(nextId);
-          ctx.strokeStyle = bothCleared ? zColor : 'rgba(225, 238, 252, 0.58)';
-          ctx.lineWidth = (bothCleared ? 3.4 : 2.3) * zoom;
-          ctx.shadowColor = bothCleared ? zColor : 'rgba(0,0,0,0.45)';
-          ctx.shadowBlur = bothCleared ? 10 : 4;
+          // Subtle dark trail underlay for clean contrast over low-poly facets
+          ctx.strokeStyle = 'rgba(10, 16, 26, 0.55)';
+          ctx.lineWidth = (bothCleared ? 5.0 : 3.8) * zoom;
+          ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
           ctx.lineTo(p2.x, p2.y);
           ctx.stroke();
+
+          ctx.strokeStyle = bothCleared ? 'rgba(235, 228, 212, 0.85)' : 'rgba(202, 212, 222, 0.52)';
+          ctx.lineWidth = (bothCleared ? 2.8 : 2.0) * zoom;
+          if (!bothCleared) ctx.setLineDash([6 * zoom, 5 * zoom]);
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
         } else {
-          ctx.strokeStyle = 'rgba(185, 210, 234, 0.36)';
-          ctx.lineWidth = 1.9 * zoom;
-          ctx.setLineDash([5 * zoom, 7 * zoom]);
+          ctx.strokeStyle = 'rgba(182, 194, 208, 0.34)';
+          ctx.lineWidth = 1.7 * zoom;
+          ctx.setLineDash([4 * zoom, 6 * zoom]);
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
           ctx.lineTo(p2.x, p2.y);
@@ -343,15 +351,15 @@ export function createLevelSelect(
     }
     void drawZoneBackdrop;
 
-    // Draw 1-hop fog-peek nodes (mysterious '?' circles half-hidden in mist)
+    // Draw 1-hop fog-peek nodes (mysterious '?' markers half-hidden in mist)
     for (const lvl of CAMPAIGN_LEVELS) {
       if (!peek.has(lvl.id)) continue;
       const p = worldToMapScreen(lvl.mapX, lvl.mapY, w, h);
-      const r = 17 * zoom;
+      const r = 16 * zoom;
       ctx.save();
-      ctx.fillStyle = 'rgba(22, 36, 54, 0.82)';
-      ctx.strokeStyle = 'rgba(165, 192, 218, 0.42)';
-      ctx.lineWidth = 1.6 * zoom;
+      ctx.fillStyle = 'rgba(20, 30, 44, 0.82)';
+      ctx.strokeStyle = 'rgba(164, 178, 194, 0.42)';
+      ctx.lineWidth = 1.5 * zoom;
       ctx.setLineDash([4 * zoom, 4 * zoom]);
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -359,70 +367,84 @@ export function createLevelSelect(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = 'rgba(185, 210, 232, 0.62)';
-      ctx.font = `700 ${Math.round(13 * zoom)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(186, 198, 212, 0.62)';
+      ctx.font = `700 ${Math.round(12.5 * zoom)}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('?', p.x, p.y + 0.5);
       ctx.restore();
     }
 
-    // Draw unlocked & completed level nodes
+    // Draw unlocked & completed level nodes (matte tabletop course tokens — no neon bloom)
     for (const lvl of CAMPAIGN_LEVELS) {
       if (!unlocked.has(lvl.id)) continue;
       const p = worldToMapScreen(lvl.mapX, lvl.mapY, w, h);
       const zone = ZONES[lvl.zone];
       const isCleared = completed.has(lvl.id);
       const isSelected = selectedId === lvl.id;
-      const r = (isSelected ? 24 : 20) * zoom;
+      const r = (isSelected ? 23 : 19.5) * zoom;
 
       ctx.save();
-      // Pulsing halo for selected or next-to-play node
-      if (isSelected || !isCleared) {
-        const pulse = 1 + 0.14 * Math.sin(timeSec * 3.2 + lvl.index);
-        ctx.strokeStyle = isSelected ? zone.color : zone.glow;
-        ctx.lineWidth = (isSelected ? 3 : 2) * zoom;
+      // Subtle selection ring (warm cream instead of neon glow)
+      if (isSelected) {
+        const pulse = 1 + 0.08 * Math.sin(timeSec * 2.8);
+        ctx.strokeStyle = 'rgba(245, 239, 224, 0.82)';
+        ctx.lineWidth = 2.4 * zoom;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r * (isSelected ? 1.32 : 1.22) * pulse, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, r * 1.28 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (!isCleared) {
+        ctx.strokeStyle = 'rgba(235, 228, 212, 0.35)';
+        ctx.lineWidth = 1.6 * zoom;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 1.18, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Node fill
-      ctx.fillStyle = isCleared ? zone.color : '#142437';
-      ctx.strokeStyle = zone.color;
-      ctx.lineWidth = 2.6 * zoom;
-      ctx.shadowColor = zone.glow;
-      ctx.shadowBlur = isSelected ? 18 : 10;
+      // Soft ground drop shadow
+      ctx.fillStyle = 'rgba(5, 10, 18, 0.48)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y + 3 * zoom, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Matte token fill & crisp rim
+      ctx.fillStyle = isCleared ? zone.color : '#1b2838';
+      ctx.strokeStyle = isCleared ? 'rgba(245, 240, 228, 0.78)' : zone.color;
+      ctx.lineWidth = 2.4 * zoom;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.shadowBlur = 0;
 
-      // Node index or check
-      ctx.fillStyle = isCleared ? '#08131d' : '#eef6ff';
+      // Node index
+      ctx.fillStyle = isCleared ? '#0e1722' : '#edf2f7';
       ctx.font = `800 ${Math.round(13 * zoom)}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(lvl.index), p.x, p.y + 0.5);
 
-      // Small level name label below node
+      // Small level name label below node with soft legibility shadow
       if (zoom >= 0.55) {
-        ctx.fillStyle = isSelected ? '#ffffff' : 'rgba(225, 238, 250, 0.85)';
         ctx.font = `${isSelected ? 700 : 600} ${Math.round(10.5 * zoom)}px system-ui, -apple-system, sans-serif`;
+        ctx.fillStyle = 'rgba(7, 13, 22, 0.75)';
+        ctx.fillText(lvl.name, p.x, p.y + r + 13 * zoom);
+        ctx.fillStyle = isSelected ? '#faf6ec' : 'rgba(228, 232, 238, 0.88)';
         ctx.fillText(lvl.name, p.x, p.y + r + 12 * zoom);
       }
 
-      // Tiny gold star / best badge on cleared nodes
+      // Warm muted gold checkmark badge on cleared nodes
       if (isCleared) {
         const bx = p.x + r * 0.72;
         const by = p.y - r * 0.72;
-        ctx.fillStyle = '#f5d259';
+        ctx.fillStyle = '#e5c46b';
+        ctx.strokeStyle = '#182230';
+        ctx.lineWidth = 1.4 * zoom;
         ctx.beginPath();
-        ctx.arc(bx, by, 6.5 * zoom, 0, Math.PI * 2);
+        ctx.arc(bx, by, 6.2 * zoom, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#121820';
-        ctx.font = `800 ${Math.round(8.5 * zoom)}px system-ui, sans-serif`;
+        ctx.stroke();
+        ctx.fillStyle = '#141a24';
+        ctx.font = `800 ${Math.round(8.2 * zoom)}px system-ui, sans-serif`;
         ctx.fillText('✓', bx, by + 0.5);
       }
       ctx.restore();

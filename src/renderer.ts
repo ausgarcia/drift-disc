@@ -153,8 +153,8 @@ const PALETTES: Record<ThemeMode, Palette> = {
     bgBottom: '#172e45',
     waterRipple: 'rgba(175, 220, 255, 0.18)',
     waterShore: 'rgba(205, 238, 255, 0.3)',
-    fairway: ['#366b70', '#427d82', '#529194', '#c9dce3'],
-    rough: ['#244d54', '#2c5b63', '#366a73', '#a9c4cf'],
+    fairway: ['#366b70', '#427d82', '#529194', '#639b9e'],
+    rough: ['#244d54', '#2c5b63', '#366a73', '#497d85'],
     green: '#69aba8',
     sand: '#b5c2c9',
     tee: '#c99363',
@@ -693,17 +693,21 @@ export class GameRenderer {
           ny /= len;
           nz /= len;
 
-          const ndotl = nx * sunX + ny * sunY + nz * sunZ;
-          const slopeSteep = 1 - nz;
-          // Steep cliffs shift slightly toward rocky cliff tone, gentle slopes get crisp low-poly facet lighting
-          const facetColor =
-            slopeSteep > 0.42 && cell.type !== 'sand'
-              ? shadeHexColor(pal.cliffLeft, 0.85 + Math.max(0, ndotl) * 0.55)
-              : shadeHexColor(baseHex, 0.72 + Math.max(0, ndotl) * 0.46);
-
           const cx = (a.x + b.x + c.x) / 3;
           const cy = (a.y + b.y + c.y) / 3;
           const cz = (a.z + b.z + c.z) / 3;
+
+          const ndotl = nx * sunX + ny * sunY + nz * sunZ;
+          const slopeSteep = 1 - nz;
+          // Steep cliffs shift to craggy rock; high alpine peaks wear crisp snow caps
+          let facetColor: string;
+          if (slopeSteep > 0.24 && cell.type !== 'sand') {
+            facetColor = shadeHexColor(pal.cliffLeft, 0.78 + Math.max(0, ndotl) * 0.62);
+          } else if (_theme === 'alpine' && cz > 3.1 && cell.type !== 'tee') {
+            facetColor = shadeHexColor('#d9e7ef', 0.78 + Math.max(0, ndotl) * 0.32);
+          } else {
+            facetColor = shadeHexColor(baseHex, 0.72 + Math.max(0, ndotl) * 0.46);
+          }
 
           tris.push({
             v0: a,

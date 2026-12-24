@@ -551,6 +551,9 @@ export function generateLevelCourse(level: LevelDef): Course {
   const ponds: Array<{ x: number; y: number; r: number; depth: number }> = [];
   const lobes: Array<{ x: number; y: number; r: number; boost?: number }> = [];
 
+  const mountainSpireList: Array<{ x: number; y: number; r: number; h: number }> = [];
+  let mountainGorge: { dx: number; dy: number; offset: number; halfW: number } | null = null;
+
   if (level.layout.startsWith('park-')) {
     const parkR = width * 0.44;
     lobes.push({ x: cx, y: cy, r: parkR });
@@ -592,19 +595,27 @@ export function generateLevelCourse(level: LevelDef): Course {
     lobes.push({ x: cx + dx * (sep * 0.78) + px * 3.0, y: cy + dy * (sep * 0.78) + py * 3.0, r: 5.8 });
     lobes.push({ x: cx, y: cy, r: 3.6 });
   } else if (level.layout === 'mountain-ridge' || level.layout === 'mountain-peaks') {
+    // Dramatic jagged alpine massif with towering steep spires & a carved gorge pass
     lobes.push({ x: cx, y: cy, r: width * 0.44 });
-    const peakCount = level.layout === 'mountain-peaks' ? 4 : 3;
+    const spireCount = level.layout === 'mountain-peaks' ? 5 : 4;
     const baseAng = rng.range(0, Math.PI * 2);
-    for (let i = 0; i < peakCount; i++) {
-      const a = baseAng + (i / peakCount) * Math.PI * 2 + rng.range(-0.3, 0.3);
-      const dist = width * rng.range(0.16, 0.25);
-      lobes.push({
+    for (let i = 0; i < spireCount; i++) {
+      const a = baseAng + (i / spireCount) * Math.PI * 2 + rng.range(-0.28, 0.28);
+      const dist = i === 0 && level.layout === 'mountain-peaks' ? rng.range(1.5, 3.2) : width * rng.range(0.18, 0.28);
+      mountainSpireList.push({
         x: cx + Math.cos(a) * dist,
         y: cy + Math.sin(a) * dist,
-        r: width * 0.22,
-        boost: 0.48,
+        r: width * rng.range(0.17, 0.24),
+        h: rng.range(1.15, 1.55),
       });
     }
+    const gorgeAng = baseAng + Math.PI * 0.5 + rng.range(-0.35, 0.35);
+    mountainGorge = {
+      dx: Math.cos(gorgeAng),
+      dy: Math.sin(gorgeAng),
+      offset: rng.range(-2.2, 2.2),
+      halfW: rng.range(3.2, 4.4),
+    };
   } else {
     // valley-wide: huge sweeping valley with gentle outer canyon rims and a winding creek
     lobes.push({ x: cx, y: cy, r: width * 0.46 });
@@ -656,7 +667,24 @@ export function generateLevelCourse(level: LevelDef): Course {
           hVal += Math.min(0.46, (proj - 2.2) * 0.09);
         }
       } else if (level.layout === 'mountain-ridge' || level.layout === 'mountain-peaks') {
-        hVal += (n - 0.4) * 0.38;
+        // Sharp ridged noise + towering pyramidal spires + deep alpine gorge
+        const ridgeNoise = 1 - Math.abs(fbm(x + 19, y + 7, seed + 55) * 2 - 1);
+        let spireBoost = 0;
+        for (const sp of mountainSpireList) {
+          const sd = Math.hypot(x + 0.5 - sp.x, y + 0.5 - sp.y);
+          if (sd < sp.r) {
+            const t = 1 - sd / sp.r;
+            spireBoost = Math.max(spireBoost, Math.pow(t, 1.25) * sp.h);
+          }
+        }
+        hVal = influence * 0.55 + spireBoost + ridgeNoise * 0.42;
+        if (mountainGorge) {
+          const perp = Math.abs((x + 0.5 - cx) * mountainGorge.dx + (y + 0.5 - cy) * mountainGorge.dy - mountainGorge.offset);
+          if (perp < mountainGorge.halfW) {
+            const cut = 1 - perp / mountainGorge.halfW;
+            hVal -= cut * 0.72;
+          }
+        }
       } else if (level.layout === 'valley-wide') {
         const distFromCenter = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / (width * 0.46);
         if (distFromCenter < 0.72) {
@@ -683,11 +711,16 @@ export function generateLevelCourse(level: LevelDef): Course {
       let elevation = 0;
       let type: TileType = 'water';
       if (hVal > 0.17) {
-        if (hVal < 0.34) elevation = 1;
-        else if (hVal < 0.54) elevation = 2;
-        else if (hVal < 0.74) elevation = 3;
-        else if (hVal < 0.96) elevation = 4;
-        else elevation = 5;
+        if (level.layout === 'mountain-ridge' || level.layout === 'mountain-peaks') {
+          // Dramatic steep alpine tiers up to elevation 9
+          elevation = Math.max(1, Math.min(9, Math.floor((hVal - 0.15) * 4.4) + 1));
+        } else {
+          if (hVal < 0.34) elevation = 1;
+          else if (hVal < 0.54) elevation = 2;
+          else if (hVal < 0.74) elevation = 3;
+          else if (hVal < 0.96) elevation = 4;
+          else elevation = 5;
+        }
 
         type = n > 0.56 ? 'rough' : 'fairway';
       }
@@ -745,6 +778,18 @@ export function generateLevelCourse(level: LevelDef): Course {
   }
 
   const vertexHeights = buildVertexHeights(cells, width, height);
+
+  // For mountain courses, amplify vertical relief into dramatic steep alpine crags & soaring peaks
+  if (level.layout === 'mountain-ridge' || level.layout === 'mountain-peaks') {
+    for (let vy = 0; vy <= height; vy++) {
+      for (let vx = 0; vx <= width; vx++) {
+        const z = vertexHeights[vy][vx];
+        if (z > 0.45) {
+          vertexHeights[vy][vx] = 0.45 + Math.pow(z - 0.45, 1.18) * 1.65;
+        }
+      }
+    }
+  }
 
   let teeTile = candidateTiles[0] ?? { x: Math.floor(cx), y: Math.floor(cy), elev: 1 };
   let bestTeeScore = -Infinity;
