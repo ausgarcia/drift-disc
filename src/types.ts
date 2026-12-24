@@ -6,7 +6,7 @@ export type PropStyle = 'poly' | 'sculpted' | 'origami' | 'voxel';
 
 export type DiscId = 'driver' | 'midrange' | 'putter';
 
-export type HandStyle = 'backhand' | 'forehand';
+export type HandStyle = 'backhand' | 'forehand' | 'tomahawk';
 
 export type ReleaseAngle = 'hyzer' | 'flat' | 'anhyzer';
 

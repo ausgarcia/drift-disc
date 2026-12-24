@@ -399,12 +399,7 @@ export class GameRenderer {
       this.renderBlocksTerrain(ctx, viewW, viewH, course, cam, theme, time, pal);
     }
 
-    // 3. Draw aim preview arc
-    if (aim.dragging && aim.previewPoints.length > 1) {
-      this.drawAimPreview(ctx, course, cam, viewW, viewH, pal, aim, selectedDiscColor);
-    }
-
-    // 4. Depth-sorted 3D entities (trees, rocks, baskets, resting/flying disc)
+    // 3. Depth-sorted 3D entities (trees, rocks, baskets, resting/flying disc)
     type DrawItem = { depth: number; draw: () => void };
     const items: DrawItem[] = [];
 
@@ -444,6 +439,11 @@ export class GameRenderer {
     items.sort((a, b) => a.depth - b.depth);
     for (const it of items) {
       it.draw();
+    }
+
+    // 4. Draw aim preview arc ABOVE terrain & props (so rocks/trees never occlude the route preview)
+    if (aim.dragging && aim.previewPoints.length > 1) {
+      this.drawAimPreview(ctx, course, cam, viewW, viewH, pal, aim, selectedDiscColor);
     }
 
     // 5. Particles
@@ -1025,6 +1025,17 @@ export class GameRenderer {
     const sunY = -0.35;
     const sunZ = 0.74;
 
+    // Camera view direction pointing toward the orthographic isometric camera
+    const cosY = Math.cos(cam.yaw);
+    const sinY = Math.sin(cam.yaw);
+    const rawCamX = cosY + sinY;
+    const rawCamY = cosY - sinY;
+    const rawCamZ = 1.45;
+    const camLen = Math.hypot(rawCamX, rawCamY, rawCamZ) || 1;
+    const toCamX = rawCamX / camLen;
+    const toCamY = rawCamY / camLen;
+    const toCamZ = rawCamZ / camLen;
+
     const projected: Array<{
       p0: Vec2;
       p1: Vec2;
@@ -1077,6 +1088,11 @@ export class GameRenderer {
       nx /= len;
       ny /= len;
       nz /= len;
+
+      // Back-face cull triangles facing away from the isometric camera on closed solids
+      if (t.center && nx * toCamX + ny * toCamY + nz * toCamZ < -0.02) {
+        continue;
+      }
 
       const ndotl = nx * sunX + ny * sunY + nz * sunZ;
       const shade = 0.62 + Math.max(0, ndotl) * 0.54 + Math.max(0, nz) * 0.1;
@@ -1495,24 +1511,42 @@ export class GameRenderer {
         this.addOctahedron3D(tris, swayWX * 0.9, swayWY * 0.9, h * 0.86, r * 0.52, h * 0.24, 4, rotSeed + Math.PI / 4, birchHex, foldStroke);
       }
     } else {
-      // 'poly' — True 3D Low-Poly Faceted trees matching the Angled Mesh terrain!
+      // 'poly' — True 3D Low-Poly Faceted trees rendered layer-by-layer (trunk -> lower -> upper tiers)
       if (tree.kind !== 'bush') {
-        this.addPrism3D(tris, 5, tree.trunkRadius * 0.9, tree.trunkRadius * 0.55, 0, h * 0.45, trunkHex, rotSeed);
+        const trunkTris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
+        this.addPrism3D(trunkTris, 5, tree.trunkRadius * 0.9, tree.trunkRadius * 0.55, 0, h * 0.45, trunkHex, rotSeed);
+        this.drawPolyTris3D(ctx, trunkTris, cam, viewW, viewH, origin);
       }
       if (tree.kind === 'pine') {
-        // 3 stacked 5-sided rotated low-poly pyramids
-        this.addPrism3D(tris, 5, r * 0.98, 0, h * 0.26, h * 0.66, pineHex, rotSeed, swayWX * 0.2, swayWY * 0.2, swayWX * 0.4, swayWY * 0.4);
-        this.addPrism3D(tris, 5, r * 0.78, 0, h * 0.48, h * 0.88, pineHex, rotSeed + 0.62, swayWX * 0.4, swayWY * 0.4, swayWX * 0.75, swayWY * 0.75);
-        this.addPrism3D(tris, 5, r * 0.54, 0, h * 0.7, h * 1.08, pineHex, rotSeed + 1.24, swayWX * 0.7, swayWY * 0.7, swayWX, swayWY);
+        // 3 stacked 5-sided rotated low-poly pyramids drawn bottom-to-top so upper tiers cleanly overlap lower ones
+        const tiers = [
+          { r: r * 0.98, z0: h * 0.26, z1: h * 0.66, rot: rotSeed, s0: 0.2, s1: 0.4 },
+          { r: r * 0.78, z0: h * 0.48, z1: h * 0.88, rot: rotSeed + 0.62, s0: 0.4, s1: 0.75 },
+          { r: r * 0.54, z0: h * 0.7, z1: h * 1.08, rot: rotSeed + 1.24, s0: 0.7, s1: 1.0 },
+        ];
+        for (const t of tiers) {
+          const tierTris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
+          this.addPrism3D(tierTris, 5, t.r, 0, t.z0, t.z1, pineHex, t.rot, swayWX * t.s0, swayWY * t.s0, swayWX * t.s1, swayWY * t.s1);
+          this.drawPolyTris3D(ctx, tierTris, cam, viewW, viewH, origin);
+        }
       } else if (tree.kind === 'bush') {
-        // Low-poly 7-sided dome
-        this.addPrism3D(tris, 7, r * 0.84, r * 0.46, 0, h * 0.58, birchHex, rotSeed);
-        this.addPrism3D(tris, 7, r * 0.46, 0, h * 0.58, h * 0.88, birchHex, rotSeed + 0.2, 0, 0, swayWX * 0.2, swayWY * 0.2);
+        // Low-poly 7-sided dome drawn bottom-to-top
+        const baseTris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
+        this.addPrism3D(baseTris, 7, r * 0.84, r * 0.46, 0, h * 0.58, birchHex, rotSeed);
+        this.drawPolyTris3D(ctx, baseTris, cam, viewW, viewH, origin);
+
+        const capTris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
+        this.addPrism3D(capTris, 7, r * 0.46, 0, h * 0.58, h * 0.88, birchHex, rotSeed + 0.2, 0, 0, swayWX * 0.2, swayWY * 0.2);
+        this.drawPolyTris3D(ctx, capTris, cam, viewW, viewH, origin);
       } else {
-        // Low-poly multi-faceted 3D crystal crown (2 offset 6-sided bipyramids)
-        this.addOctahedron3D(tris, swayWX * 0.65, swayWY * 0.65, h * 0.68, r * 0.82, h * 0.32, 6, rotSeed, birchHex);
+        // Low-poly multi-faceted 3D crystal crown (lower crown then upper crown)
+        const lowerCrown: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
+        this.addOctahedron3D(lowerCrown, swayWX * 0.65, swayWY * 0.65, h * 0.68, r * 0.82, h * 0.32, 6, rotSeed, birchHex);
+        this.drawPolyTris3D(ctx, lowerCrown, cam, viewW, viewH, origin);
+
+        const upperCrown: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
         this.addOctahedron3D(
-          tris,
+          upperCrown,
           swayWX * 0.85 + Math.cos(rotSeed) * r * 0.26,
           swayWY * 0.85 + Math.sin(rotSeed) * r * 0.26,
           h * 0.78,
@@ -1522,7 +1556,9 @@ export class GameRenderer {
           rotSeed + 0.5,
           birchHex,
         );
+        this.drawPolyTris3D(ctx, upperCrown, cam, viewW, viewH, origin);
       }
+      return;
     }
 
     this.drawPolyTris3D(ctx, tris, cam, viewW, viewH, origin);

@@ -101,21 +101,37 @@ export function createThrownDisc(
   course?: Course,
 ): ActiveDisc {
   const clampedPower = Math.max(0.12, Math.min(1, power));
-  const launchSpeed = disc.maxSpeed * (0.28 + 0.72 * clampedPower);
+  const isTomahawk = hand === 'tomahawk';
+  const baseLaunchSpeed = disc.maxSpeed * (0.28 + 0.72 * clampedPower);
   const handSign = hand === 'backhand' ? 1 : -1;
 
   // Initial bank: positive bank = curves RIGHT in world space
   // For RHBH: anhyzer curves right (+), hyzer curves left (-)
   let initBank = 0;
-  if (releaseAngle === 'hyzer') initBank = -0.52 * handSign;
-  else if (releaseAngle === 'anhyzer') initBank = 0.52 * handSign;
+  if (!isTomahawk) {
+    if (releaseAngle === 'hyzer') initBank = -0.52 * handSign;
+    else if (releaseAngle === 'anhyzer') initBank = 0.52 * handSign;
+  }
 
-  const baseVz = launchSpeed * disc.launchLift * 0.82 * (0.85 + 0.22 * clampedPower);
-  const pitchDelta = computeTerrainPitchDelta(origin, aimAngle, launchSpeed, disc, course);
-  const vz = Math.max(-launchSpeed * 0.32, baseVz + pitchDelta);
+  let launchSpeed = baseLaunchSpeed;
+  let vz: number;
+  const releaseZ = origin.z + THROW_RELEASE_HEIGHT + (isTomahawk ? 0.34 : 0);
+
+  if (isTomahawk) {
+    // High-arcing overhand lob to clear close trees & obstacles, dropping steeply with minimal skip
+    const angleHoriz = releaseAngle === 'hyzer' ? 0.9 : releaseAngle === 'anhyzer' ? 1.1 : 1.0;
+    const angleLift = releaseAngle === 'hyzer' ? 1.14 : releaseAngle === 'anhyzer' ? 0.88 : 1.0;
+    launchSpeed = baseLaunchSpeed * 0.66 * angleHoriz;
+    const pitchDelta = computeTerrainPitchDelta(origin, aimAngle, launchSpeed, disc, course);
+    vz = Math.max(4.6, (baseLaunchSpeed * 0.58 * angleLift) + Math.max(0, pitchDelta * 0.75));
+  } else {
+    const baseVz = launchSpeed * disc.launchLift * 0.82 * (0.85 + 0.22 * clampedPower);
+    const pitchDelta = computeTerrainPitchDelta(origin, aimAngle, launchSpeed, disc, course);
+    vz = Math.max(-launchSpeed * 0.32, baseVz + pitchDelta);
+  }
 
   return {
-    pos: { x: origin.x, y: origin.y, z: origin.z + THROW_RELEASE_HEIGHT },
+    pos: { x: origin.x, y: origin.y, z: releaseZ },
     vel: {
       x: Math.cos(aimAngle) * launchSpeed,
       y: Math.sin(aimAngle) * launchSpeed,
@@ -130,7 +146,7 @@ export function createThrownDisc(
     groundBounces: 0,
     slideTime: 0,
     flightTime: 0,
-    trail: [{ x: origin.x, y: origin.y, z: origin.z + THROW_RELEASE_HEIGHT }],
+    trail: [{ x: origin.x, y: origin.y, z: releaseZ }],
     hitWater: false,
     sunkBasketId: null,
   };
@@ -142,11 +158,13 @@ function applyAerodynamics(
   dt: number,
 ): void {
   const { disc } = d;
+  const isTomahawk = d.hand === 'tomahawk';
   const handSign = d.hand === 'backhand' ? 1 : -1;
 
   // Air-relative horizontal velocity
-  const rvx = d.vel.x - wind.vx * disc.windSensitivity;
-  const rvy = d.vel.y - wind.vy * disc.windSensitivity;
+  const windSens = isTomahawk ? disc.windSensitivity * 0.55 : disc.windSensitivity;
+  const rvx = d.vel.x - wind.vx * windSens;
+  const rvy = d.vel.y - wind.vy * windSens;
   const airSpeed = Math.hypot(rvx, rvy);
   const groundSpeed = Math.hypot(d.vel.x, d.vel.y);
 
@@ -158,6 +176,26 @@ function applyAerodynamics(
     const ry = fx;
 
     const speedRatio = Math.min(1.45, airSpeed / disc.maxSpeed);
+
+    if (isTomahawk) {
+      // Overhand corkscrew: tight subtle S-barrel roll, minimal glide, drops sharply on target
+      const corkscrew = Math.sin(d.flightTime * 3.8) * 1.45;
+      d.vel.x += rx * corkscrew * dt;
+      d.vel.y += ry * corkscrew * dt;
+      d.bank = Math.cos(d.flightTime * 4.5) * 0.9;
+
+      const windPush = 0.42 * windSens;
+      d.vel.x += wind.vx * windPush * dt;
+      d.vel.y += wind.vy * windPush * dt;
+
+      const liftFromSpeed = Math.min(1.0, speedRatio) * disc.glide * GRAVITY * 0.18;
+      d.vel.z += (liftFromSpeed - GRAVITY) * dt;
+
+      const dragFactor = Math.max(0, 1 - disc.drag * 0.55 * dt);
+      d.vel.x *= dragFactor;
+      d.vel.y *= dragFactor;
+      return;
+    }
 
     // High-speed turn (curves RIGHT for RHBH when speedRatio is high)
     const turnStrength = Math.max(0, speedRatio - 0.52) * Math.abs(disc.turn) * 8.4;
@@ -392,7 +430,7 @@ export function stepDiscPhysics(
         cell.type === 'sand' ? 0.34 : cell.type === 'rough' ? 0.55 : d.disc.groundFriction;
       const vn = d.vel.x * surf.nx + d.vel.y * surf.ny + d.vel.z * surf.nz;
 
-      if (d.groundBounces === 0 && horizSpeed > 4.0 && cell.type !== 'sand') {
+      if (d.groundBounces === 0 && horizSpeed > 4.0 && cell.type !== 'sand' && d.hand !== 'tomahawk') {
         // Satisfying angled disc skip off the sloped facet!
         const bounce = Math.min(2.3, Math.abs(vn) * 0.42 + horizSpeed * 0.08);
         d.vel.x = (d.vel.x - vn * surf.nx) * surfaceFriction * 0.92 + surf.nx * bounce;
@@ -401,6 +439,14 @@ export function stepDiscPhysics(
         d.groundBounces += 1;
         events.groundSkip = { ...d.pos };
       } else {
+        // Tomahawk drops steeply with minimal skip
+        if (d.hand === 'tomahawk' && d.groundBounces === 0) {
+          d.vel.x *= 0.42;
+          d.vel.y *= 0.42;
+          d.vel.z = 0;
+          d.groundBounces += 1;
+          events.groundSkip = { ...d.pos };
+        }
         // Project velocity onto slope plane and apply realistic grass friction so disc stops on hills
         d.slideTime += subDt;
         if (vn < 0) {

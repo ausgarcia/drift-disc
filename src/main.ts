@@ -122,6 +122,11 @@ const THROW_DESCRIPTIONS: Record<
     badge: 'Turns Left → Fades Right',
     body: 'Mirrors backhand flight: turns left early, then fades right at the end. Ideal for curving right around trees.',
   },
+  tomahawk: {
+    title: 'Tomahawk (Overhand)',
+    badge: 'High Arc Over Trees',
+    body: 'Vertical overhand lob that climbs steeply right out of your hand to clear close trees, corkscrews tightly, and drops with minimal skip.',
+  },
   hyzer: {
     title: 'Hyzer Release',
     badge: 'Outside Edge Down',
@@ -313,7 +318,8 @@ function updateHud(): void {
     elStrokeLabel.textContent = 'THROWS';
     elStrokePill.classList.remove('low-strokes');
   }
-  elHandLabel.textContent = hand === 'backhand' ? 'Backhand' : 'Forehand';
+  elHandLabel.textContent =
+    hand === 'backhand' ? 'Backhand' : hand === 'forehand' ? 'Forehand' : 'Tomahawk';
 
   elBasketsRow.innerHTML = '';
   for (const b of course.baskets) {
@@ -749,7 +755,7 @@ function hideThrowPopover(): void {
 
 // --- UI Button Bindings ---
 btnHand.addEventListener('click', () => {
-  hand = hand === 'backhand' ? 'forehand' : 'backhand';
+  hand = hand === 'backhand' ? 'forehand' : hand === 'forehand' ? 'tomahawk' : 'backhand';
   sound.playClick();
   updateHud();
   showThrowPopover(hand);
