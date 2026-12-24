@@ -90,6 +90,8 @@ export interface Basket {
   sinkOrder: number;
   chainSwing: number;
   chainSwingVel: number;
+  /** 0 = standing, animates 0 -> 1 as sunk basket spins & retracts into the ground */
+  vanishProgress: number;
 }
 
 export interface WindState {
@@ -105,6 +107,7 @@ export interface WindState {
 export interface Course {
   id: string;
   mode: 'daily' | 'practice';
+  archetype: string;
   dateLabel: string;
   seed: number;
   width: number;

@@ -168,23 +168,78 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
   const seed = mode === 'daily' ? today.seed : (customSeed ?? ((Date.now() & 0xffffffff) >>> 0));
   const rng = new PRNG(seed);
 
-  const width = 26;
-  const height = 26;
+  const width = 34;
+  const height = 34;
   const cx = width / 2;
   const cy = height / 2;
 
-  // Pick 2-3 lobe centers to give each island a distinct cozy Coffee-Golf silhouette
-  const lobes = [
-    { x: cx + rng.range(-2.2, 2.2), y: cy + rng.range(-2.2, 2.2), r: rng.range(7.2, 8.6) },
-    { x: cx + rng.range(-5.0, 5.0), y: cy + rng.range(-5.0, 5.0), r: rng.range(5.2, 6.8) },
-    { x: cx + rng.range(-5.0, 5.0), y: cy + rng.range(-5.0, 5.0), r: rng.range(4.8, 6.4) },
-  ];
+  // Pick a distinct spread-out island archetype
+  const archetypeList = ['Archipelago', 'Crescent Atoll', 'Highland Ridge', 'Twin Islands'] as const;
+  const archetype = rng.pick(archetypeList);
 
-  // Optional small interior pond or cove
-  const hasPond = rng.next() < 0.65;
-  const pondX = cx + rng.range(-3.2, 3.2);
-  const pondY = cy + rng.range(-3.2, 3.2);
-  const pondR = rng.range(1.7, 2.4);
+  const lobes: Array<{ x: number; y: number; r: number; boost?: number }> = [];
+  let lagoon: { x: number; y: number; r: number; depth: number } | null = null;
+
+  if (archetype === 'Archipelago') {
+    // 5 spread-out islands across the 34x34 sea with over-water carries
+    const baseAng = rng.range(0, Math.PI * 2);
+    lobes.push({ x: cx + rng.range(-1.8, 1.8), y: cy + rng.range(-1.8, 1.8), r: rng.range(4.8, 5.8) });
+    for (let i = 0; i < 4; i++) {
+      const a = baseAng + (i / 4) * Math.PI * 2 + rng.range(-0.28, 0.28);
+      const dist = rng.range(8.5, 11.2);
+      lobes.push({
+        x: cx + Math.cos(a) * dist,
+        y: cy + Math.sin(a) * dist,
+        r: rng.range(4.8, 6.2),
+      });
+    }
+  } else if (archetype === 'Crescent Atoll') {
+    // Wide horseshoe ring of land surrounding a scenic central lagoon
+    const gapAngle = rng.range(0, Math.PI * 2);
+    const numLobes = 6;
+    for (let i = 0; i < numLobes; i++) {
+      const t = i / (numLobes - 1);
+      const a = gapAngle + 0.55 + t * (Math.PI * 2 - 1.1);
+      const dist = rng.range(8.2, 10.4);
+      lobes.push({
+        x: cx + Math.cos(a) * dist,
+        y: cy + Math.sin(a) * dist,
+        r: rng.range(5.4, 6.8),
+      });
+    }
+    lagoon = { x: cx + rng.range(-1.4, 1.4), y: cy + rng.range(-1.4, 1.4), r: rng.range(5.6, 6.8), depth: 1.05 };
+  } else if (archetype === 'Highland Ridge') {
+    // Sweeping elongated S-shaped ridge stretching corner-to-corner
+    const axisAng = rng.range(0, Math.PI);
+    const perpX = -Math.sin(axisAng);
+    const perpY = Math.cos(axisAng);
+    const dirX = Math.cos(axisAng);
+    const dirY = Math.sin(axisAng);
+    const offsets = [-10.5, -5.2, 0, 5.2, 10.5];
+    for (let i = 0; i < offsets.length; i++) {
+      const along = offsets[i];
+      const bend = Math.sin((i / (offsets.length - 1)) * Math.PI * 2) * 3.6;
+      lobes.push({
+        x: cx + dirX * along + perpX * bend + rng.range(-1.0, 1.0),
+        y: cy + dirY * along + perpY * bend + rng.range(-1.0, 1.0),
+        r: rng.range(5.4, 6.8),
+        boost: i === 2 ? 0.14 : 0,
+      });
+    }
+  } else {
+    // Twin Islands: two broad landmasses separated by a scenic strait + sandbar stepping stone
+    const axisAng = rng.range(0, Math.PI);
+    const dx = Math.cos(axisAng);
+    const dy = Math.sin(axisAng);
+    const px = -dy;
+    const py = dx;
+    lobes.push({ x: cx - dx * 8.0 + px * 1.4, y: cy - dy * 8.0 + py * 1.4, r: rng.range(6.8, 7.8) });
+    lobes.push({ x: cx - dx * 6.2 - px * 3.2, y: cy - dy * 6.2 - py * 3.2, r: rng.range(5.2, 6.2) });
+    lobes.push({ x: cx + dx * 8.0 - px * 1.4, y: cy + dy * 8.0 - py * 1.4, r: rng.range(6.8, 7.8) });
+    lobes.push({ x: cx + dx * 6.2 + px * 3.2, y: cy + dy * 6.2 + py * 3.2, r: rng.range(5.2, 6.2) });
+    // Small central stepping-stone sandbar
+    lobes.push({ x: cx + rng.range(-1.2, 1.2), y: cy + rng.range(-1.2, 1.2), r: rng.range(3.2, 3.9) });
+  }
 
   const cells: TerrainCell[][] = [];
   for (let y = 0; y < height; y++) {
@@ -193,18 +248,18 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
       let influence = 0;
       for (const l of lobes) {
         const d = Math.hypot(x + 0.5 - l.x, y + 0.5 - l.y);
-        const val = Math.max(0, 1 - d / l.r);
+        const val = Math.max(0, 1 - d / l.r) + (l.boost ?? 0) * Math.max(0, 1 - d / l.r);
         influence = Math.max(influence, val);
       }
 
       const n = fbm(x, y, seed);
-      let hVal = influence * 0.85 + (n - 0.35) * 0.52;
+      let hVal = influence * 0.88 + (n - 0.35) * 0.48;
 
-      // Carve small scenic pond
-      if (hasPond) {
-        const pd = Math.hypot(x + 0.5 - pondX, y + 0.5 - pondY);
-        if (pd < pondR) {
-          hVal -= (1 - pd / pondR) * 0.85;
+      // Carve scenic lagoon for Crescent Atoll
+      if (lagoon) {
+        const pd = Math.hypot(x + 0.5 - lagoon.x, y + 0.5 - lagoon.y);
+        if (pd < lagoon.r) {
+          hVal -= (1 - pd / lagoon.r) * lagoon.depth;
         }
       }
 
@@ -304,10 +359,10 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
     z: sampleMeshSurface(vertexHeights, width, height, teeX, teeY).z,
   };
 
-  // Pick 5 well-spaced baskets across the island
+  // Pick 5 widely spread-out baskets across the expanded course
   const chosenSpots: Array<{ x: number; y: number }> = [];
-  const minDistFromTee = 4.6;
-  let minSpacing = 5.4;
+  const minDistFromTee = 7.4;
+  let minSpacing = 9.0;
 
   for (let i = 0; i < 5; i++) {
     let bestSpot: { x: number; y: number } | null = null;
@@ -374,6 +429,7 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
       sinkOrder: 0,
       chainSwing: 0,
       chainSwingVel: 0,
+      vanishProgress: 0,
     };
   });
 
@@ -433,9 +489,9 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
     }
   }
 
-  // Place a few decorative boulders
+  // Place decorative boulders across the larger island
   const rocks: RockProp[] = [];
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 20; i++) {
     const t = rng.pick(candidateTiles);
     const wx = t.x + rng.range(0.25, 0.75);
     const wy = t.y + rng.range(0.25, 0.75);
@@ -466,6 +522,7 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
   return {
     id: mode === 'daily' ? `daily-${today.key}` : `practice-${seed}`,
     mode,
+    archetype,
     dateLabel: mode === 'daily' ? today.label : `#${seed % 10000}`,
     seed,
     width,

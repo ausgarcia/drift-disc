@@ -319,10 +319,10 @@ export class GameRenderer {
 
   private initWindRibbons(): void {
     this.windRibbons = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 28; i++) {
       this.windRibbons.push({
-        x: Math.random() * 26,
-        y: Math.random() * 26,
+        x: Math.random() * 36,
+        y: Math.random() * 36,
         z: 1.4 + Math.random() * 2.2,
         length: 1.2 + Math.random() * 1.4,
         phase: Math.random() * Math.PI * 2,
@@ -341,10 +341,10 @@ export class GameRenderer {
       r.x += dirX * speed * r.speedMult * dt;
       r.y += dirY * speed * r.speedMult * dt;
       r.phase += dt * 3.2;
-      if (r.x < -2) r.x += 30;
-      if (r.x > 28) r.x -= 30;
-      if (r.y < -2) r.y += 30;
-      if (r.y > 28) r.y -= 30;
+      if (r.x < -2) r.x += 38;
+      if (r.x > 36) r.x -= 38;
+      if (r.y < -2) r.y += 38;
+      if (r.y > 36) r.y -= 38;
     }
   }
 
@@ -377,9 +377,9 @@ export class GameRenderer {
     ctx.strokeStyle = pal.waterRipple;
     ctx.lineWidth = Math.max(1, 1.4 * cam.zoom);
     ctx.lineCap = 'round';
-    for (let i = 0; i < 18; i++) {
-      const wx = ((i * 5.7 + time * 0.15) % 28) - 1;
-      const wy = ((i * 3.9 + Math.sin(time * 0.5 + i) * 0.4) % 28) - 1;
+    for (let i = 0; i < 22; i++) {
+      const wx = ((i * 6.3 + time * 0.15) % 38) - 2;
+      const wy = ((i * 4.7 + Math.sin(time * 0.5 + i) * 0.4) % 38) - 2;
       const p = worldToScreen(wx, wy, 0, cam, viewW, viewH);
       const len = (18 + (i % 4) * 9) * cam.zoom;
       ctx.beginPath();
@@ -1536,9 +1536,39 @@ export class GameRenderer {
   ): void {
     const base = worldToScreen(basket.x, basket.y, basket.z, cam, viewW, viewH);
     const z = cam.zoom;
-    const poleH = 26 * z;
-    const swing = basket.chainSwing * 6 * z;
 
+    // Once vanished, leave only a subtle flush inlaid ground medallion where the basket stood
+    if (basket.sunk && basket.vanishProgress >= 1) {
+      ctx.save();
+      ctx.strokeStyle = basket.color;
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = Math.max(1.2, 1.6 * z);
+      ctx.beginPath();
+      ctx.ellipse(base.x, base.y, 10.5 * z, 5.2 * z, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = basket.color;
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      ctx.ellipse(base.x, base.y, 5.2 * z, 2.6 * z, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    const v = basket.sunk ? Math.max(0, Math.min(1, basket.vanishProgress)) : 0;
+    // Phase 1 (0..0.32): basket pops up slightly & spins; Phase 2 (0.32..1): spirals & telescopes flush into ground
+    const liftOffset = v > 0 ? Math.sin(Math.min(1, v / 0.35) * Math.PI) * 5.5 * z : 0;
+    const retract = v <= 0.32 ? 1 : Math.max(0, 1 - Math.pow((v - 0.32) / 0.68, 1.6));
+    const widthScale = v <= 0.32 ? 1 : Math.max(0.18, 1 - ((v - 0.32) / 0.68) * 0.78);
+    const alpha = v <= 0.55 ? 1 : Math.max(0, 1 - (v - 0.55) / 0.45);
+    const spinPhase = v * Math.PI * 7;
+
+    const poleH = 26 * z * retract;
+    const swing = basket.chainSwing * 6 * z * retract;
+    const anchorY = base.y - liftOffset;
+
+    // Ground glow / portal ring
     if (!basket.sunk) {
       const pulse = 0.85 + 0.15 * Math.sin(time * 3 + basket.id);
       ctx.strokeStyle = basket.color;
@@ -1548,34 +1578,58 @@ export class GameRenderer {
       ctx.ellipse(base.x, base.y, 13 * z * pulse, 6.5 * z * pulse, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
+    } else {
+      // Expanding golden/colored shockwave + glowing portal ring while basket retracts
+      ctx.save();
+      const waveR = (12 + v * 26) * z;
+      ctx.strokeStyle = basket.color;
+      ctx.globalAlpha = Math.max(0, (1 - v) * 0.75);
+      ctx.lineWidth = Math.max(1.2, (2.6 - v * 1.8) * z);
+      ctx.beginPath();
+      ctx.ellipse(base.x, base.y, waveR, waveR * 0.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner shrinking portal aperture
+      const portalScale = Math.sin(v * Math.PI);
+      ctx.fillStyle = basket.color;
+      ctx.globalAlpha = 0.32 * portalScale;
+      ctx.beginPath();
+      ctx.ellipse(base.x, base.y, 12 * z * (0.4 + 0.6 * portalScale), 6 * z * (0.4 + 0.6 * portalScale), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
 
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
-    ctx.ellipse(base.x + 3 * z, base.y + 1.5 * z, 9 * z, 4.5 * z, 0, 0, Math.PI * 2);
+    ctx.ellipse(base.x + 3 * z * widthScale, base.y + 1.5 * z, 9 * z * widthScale, 4.5 * z * widthScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.strokeStyle = '#cfd8e3';
-    ctx.lineWidth = Math.max(1.8, 2.4 * z);
+    ctx.lineWidth = Math.max(1.5, 2.4 * z * widthScale);
     ctx.beginPath();
-    ctx.moveTo(base.x, base.y);
-    ctx.lineTo(base.x, base.y - poleH);
+    ctx.moveTo(base.x, anchorY);
+    ctx.lineTo(base.x, anchorY - poleH);
     ctx.stroke();
 
-    const trayY = base.y - poleH * 0.48;
-    ctx.fillStyle = basket.sunk ? '#6e7f91' : '#e2e8f0';
+    const trayY = anchorY - poleH * 0.48;
+    ctx.fillStyle = v > 0 ? '#ffe89e' : '#e2e8f0';
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = Math.max(1, 1.3 * z);
     ctx.beginPath();
-    ctx.ellipse(base.x, trayY, 8.5 * z, 4.2 * z, 0, 0, Math.PI * 2);
+    ctx.ellipse(base.x, trayY, 8.5 * z * widthScale, 4.2 * z * widthScale, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    const topY = base.y - poleH * 0.92;
-    ctx.strokeStyle = basket.sunk ? 'rgba(200,210,220,0.45)' : '#f1f5f9';
+    const topY = anchorY - poleH * 0.92;
+    ctx.strokeStyle = v > 0 ? '#fff4c2' : '#f1f5f9';
     ctx.lineWidth = Math.max(0.8, 1.1 * z);
-    const chainOffsets = [-5.5, -2.8, 0, 2.8, 5.5];
-    for (const off of chainOffsets) {
+    const chainCount = 5;
+    for (let i = 0; i < chainCount; i++) {
+      const ang = spinPhase + (i / chainCount) * Math.PI;
+      const off = Math.cos(ang) * 5.6 * widthScale;
       ctx.beginPath();
       ctx.moveTo(base.x + off * z, topY);
       ctx.quadraticCurveTo(
@@ -1587,25 +1641,32 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    ctx.fillStyle = basket.sunk ? '#5c6b7a' : basket.color;
+    ctx.fillStyle = basket.color;
     ctx.beginPath();
-    ctx.ellipse(base.x, topY, 9.2 * z, 4.2 * z, 0, 0, Math.PI * 2);
+    ctx.ellipse(base.x, topY, 9.2 * z * widthScale, 4.2 * z * widthScale, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.28)';
     ctx.lineWidth = Math.max(0.8, 1.1 * z);
     ctx.stroke();
 
-    const badgeY = topY - 13 * z + Math.sin(time * 2.5 + basket.id) * 1.5 * z;
-    ctx.fillStyle = basket.sunk ? 'rgba(30, 41, 59, 0.72)' : basket.color;
-    ctx.beginPath();
-    ctx.arc(base.x, badgeY, 7.2 * z, 0, Math.PI * 2);
-    ctx.fill();
+    // Floating number badge rises and fades away cleanly on sink
+    const badgeAlpha = v > 0 ? Math.max(0, 1 - v * 2.2) : 1;
+    if (badgeAlpha > 0.02) {
+      ctx.globalAlpha = badgeAlpha;
+      const badgeY = topY - (13 + v * 16) * z + Math.sin(time * 2.5 + basket.id) * 1.5 * z;
+      ctx.fillStyle = basket.color;
+      ctx.beginPath();
+      ctx.arc(base.x, badgeY, 7.2 * z, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.max(8, Math.round(9.5 * z))}px system-ui, -apple-system, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(basket.sunk ? '✓' : String(basket.id + 1), base.x, badgeY + 0.5 * z);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${Math.max(8, Math.round(9.5 * z))}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(v > 0 ? '✓' : String(basket.id + 1), base.x, badgeY + 0.5 * z);
+    }
+
+    ctx.restore();
   }
 
   private drawRestingDisc(

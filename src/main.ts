@@ -196,7 +196,7 @@ function showToast(msg: string, duration = 2000): void {
 
 function getOverviewZoom(): number {
   const minDim = Math.min(window.innerWidth, window.innerHeight);
-  return Math.max(0.42, Math.min(0.72, minDim / 920));
+  return Math.max(0.32, Math.min(0.58, minDim / 1180));
 }
 
 function getPlayZoom(): number {
@@ -244,8 +244,8 @@ function loadCourse(mode: 'daily' | 'practice', seed?: number): void {
   drawWindCompass(windCompassCanvas, course.wind, theme, cam.yaw);
   showToast(
     mode === 'daily'
-      ? `Daily Island (${course.dateLabel}) • ${course.wind.mph} mph wind`
-      : `Practice Island • ${course.wind.mph} mph wind`,
+      ? `Daily ${course.archetype} • ${course.wind.mph} mph wind`
+      : `${course.archetype} • ${course.wind.mph} mph wind`,
     2200,
   );
 }
@@ -350,6 +350,26 @@ function handleBasketSink(basketId: number): void {
   basket.sinkOrder = sunkCount;
   basket.strokesToSink = strokesSinceLastSink;
   basket.chainSwingVel = 9.5;
+  basket.vanishProgress = 0.001;
+
+  // Rising spiral sparkles as the basket spins & retracts into the ground
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2;
+    const rad = 0.35 + (i % 3) * 0.12;
+    particles.push({
+      x: basket.x + Math.cos(ang) * rad,
+      y: basket.y + Math.sin(ang) * rad,
+      z: basket.z + 0.15 + (i / 16) * 0.55,
+      vx: -Math.sin(ang) * 1.1,
+      vy: Math.cos(ang) * 1.1,
+      vz: 1.8 + Math.random() * 1.4,
+      life: 0,
+      maxLife: 0.75 + Math.random() * 0.3,
+      size: 2.6 + Math.random() * 2,
+      color: i % 2 === 0 ? basket.color : '#ffe89e',
+      kind: 'sparkle',
+    });
+  }
 
   sound.playChains(sunkCount - 1);
 
@@ -360,26 +380,8 @@ function handleBasketSink(basketId: number): void {
   showToast(label, 2200);
   strokesSinceLastSink = 0;
 
-  const offsets: ReadonlyArray<[number, number]> = [
-    [0.45, 0.45],
-    [-0.45, 0.45],
-    [0.45, -0.45],
-    [-0.45, -0.45],
-  ];
-  let placed = false;
-  for (const [ox, oy] of offsets) {
-    const nx = basket.x + ox;
-    const ny = basket.y + oy;
-    const gz = getTerrainHeightAt(course, nx, ny);
-    if (gz > 0) {
-      lie = { x: nx, y: ny, z: gz };
-      placed = true;
-      break;
-    }
-  }
-  if (!placed) {
-    lie = { x: basket.x, y: basket.y, z: basket.z };
-  }
+  // Next shot starts from the EXACT center of where the basket stood
+  lie = { x: basket.x, y: basket.y, z: basket.z };
   lastSafeLie = { ...lie };
 
   updateHud();
@@ -393,7 +395,7 @@ function handleBasketSink(basketId: number): void {
     } else {
       focusOn(lie.x, lie.y, getPlayZoom());
     }
-  }, 850);
+  }, 900);
 }
 
 function handleWaterSplash(): void {
@@ -504,7 +506,7 @@ canvas.addEventListener('pointermove', (e) => {
 
     if (lastPinchDist > 10) {
       const scale = dist / lastPinchDist;
-      cam.targetZoom = Math.max(0.42, Math.min(1.65, cam.targetZoom * scale));
+      cam.targetZoom = Math.max(0.3, Math.min(1.65, cam.targetZoom * scale));
     }
 
     const dAng = normalizeAngleDelta(ang - lastPinchAngle);
@@ -606,7 +608,7 @@ canvas.addEventListener(
   (e) => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
-    cam.targetZoom = Math.max(0.42, Math.min(1.65, cam.targetZoom * factor));
+    cam.targetZoom = Math.max(0.3, Math.min(1.65, cam.targetZoom * factor));
   },
   { passive: false },
 );
@@ -806,6 +808,9 @@ function loop(now: number): void {
       const spring = -42 * b.chainSwing - 5.5 * b.chainSwingVel;
       b.chainSwingVel += spring * dt;
       b.chainSwing += b.chainSwingVel * dt;
+    }
+    if (b.sunk && b.vanishProgress < 1) {
+      b.vanishProgress = Math.min(1, b.vanishProgress + dt / 0.85);
     }
   }
 
