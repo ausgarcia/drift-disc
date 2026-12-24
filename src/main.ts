@@ -7,6 +7,7 @@ import {
   Camera,
   drawWindCompass,
   GameRenderer,
+  screenDeltaToWorldDelta,
   screenVecToWorldAngle,
 } from './renderer';
 import { getTodayKey } from './rng';
@@ -48,6 +49,8 @@ const btnTheme = document.getElementById('btn-theme')!;
 const btnSound = document.getElementById('btn-sound')!;
 const btnMenu = document.getElementById('btn-menu')!;
 const btnHand = document.getElementById('btn-hand')!;
+const btnRotLeft = document.getElementById('btn-rot-left')!;
+const btnRotRight = document.getElementById('btn-rot-right')!;
 
 const menuModal = document.getElementById('menu-modal')!;
 const summaryModal = document.getElementById('summary-modal')!;
@@ -76,14 +79,17 @@ let particles: Particle[] = [];
 let toastTimer: number | null = null;
 let pendingResetTimer: number | null = null;
 let shareText = '';
+let lastCompassYaw = NaN;
 
 const cam: Camera = {
   x: course.tee.x,
   y: course.tee.y,
   zoom: 1.05,
+  yaw: 0,
   targetX: course.tee.x,
   targetY: course.tee.y,
   targetZoom: 1.05,
+  targetYaw: 0,
 };
 
 const aim: AimState = {
@@ -93,14 +99,17 @@ const aim: AimState = {
   previewPoints: [],
 };
 
-// Pointer tracking for slingshot drag & 2-finger pan/pinch
+// Pointer tracking for slingshot drag, 2-finger pinch/pan/twist, & right-click orbit
 const activePointers = new Map<number, { x: number; y: number }>();
 let dragPointerId: number | null = null;
+let orbitPointerId: number | null = null;
+let orbitLastX = 0;
 let dragStartX = 0;
 let dragStartY = 0;
 let lastPinchDist = 0;
 let lastPinchMidX = 0;
 let lastPinchMidY = 0;
+let lastPinchAngle = 0;
 
 function applyTheme(next: ThemeMode): void {
   theme = next;
@@ -110,7 +119,8 @@ function applyTheme(next: ThemeMode): void {
     metaTheme.setAttribute('content', theme === 'dusk' ? '#101726' : '#8cc7d8');
   }
   setTheme(theme);
-  drawWindCompass(windCompassCanvas, course.wind, theme);
+  lastCompassYaw = NaN;
+  drawWindCompass(windCompassCanvas, course.wind, theme, cam.yaw);
 }
 
 function showToast(msg: string, duration = 2000): void {
@@ -163,10 +173,13 @@ function loadCourse(mode: 'daily' | 'practice', seed?: number): void {
   cam.x = lie.x;
   cam.y = lie.y;
   cam.zoom = z;
+  cam.yaw = 0;
+  cam.targetYaw = 0;
   focusOn(lie.x, lie.y, z);
 
   updateHud();
-  drawWindCompass(windCompassCanvas, course.wind, theme);
+  lastCompassYaw = NaN;
+  drawWindCompass(windCompassCanvas, course.wind, theme, cam.yaw);
   showToast(
     mode === 'daily'
       ? `Daily Island (${course.dateLabel}) • ${course.wind.mph} mph wind`
@@ -182,7 +195,6 @@ function updateHud(): void {
   elStrokeCount.textContent = String(totalStrokes);
   elHandLabel.textContent = hand === 'backhand' ? 'Backhand' : 'Forehand';
 
-  // Render 5 basket indicator dots
   elBasketsRow.innerHTML = '';
   for (const b of course.baskets) {
     const dot = document.createElement('button');
@@ -199,7 +211,6 @@ function updateHud(): void {
     elBasketsRow.appendChild(dot);
   }
 
-  // Render disc bag
   elDiscBag.innerHTML = '';
   for (const id of DISC_ORDER) {
     const spec = DISCS[id];
@@ -220,12 +231,10 @@ function updateHud(): void {
     elDiscBag.appendChild(btn);
   }
 
-  // Update release angle active state
   document.querySelectorAll<HTMLButtonElement>('.angle-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.angle === releaseAngle);
   });
 
-  // Update sound icon opacity
   btnSound.style.opacity = sound.getMuted() ? '0.45' : '1';
 }
 
@@ -290,19 +299,33 @@ function handleBasketSink(basketId: number): void {
   strokesSinceLastSink = 0;
 
   // Move next lie to a clean spot right beside the basket so next throw clears the pole
-  const nextX = basket.x + 0.45;
-  const nextY = basket.y + 0.45;
-  const gz = getTerrainHeightAt(course, nextX, nextY);
-  if (gz > 0) {
-    lie = { x: nextX, y: nextY, z: gz };
-  } else {
+  const offsets: ReadonlyArray<[number, number]> = [
+    [0.45, 0.45],
+    [-0.45, 0.45],
+    [0.45, -0.45],
+    [-0.45, -0.45],
+  ];
+  let placed = false;
+  for (const [ox, oy] of offsets) {
+    const nx = basket.x + ox;
+    const ny = basket.y + oy;
+    const gz = getTerrainHeightAt(course, nx, ny);
+    if (gz > 0) {
+      lie = { x: nx, y: ny, z: gz };
+      placed = true;
+      break;
+    }
+  }
+  if (!placed) {
     lie = { x: basket.x, y: basket.y, z: basket.z };
   }
   lastSafeLie = { ...lie };
 
   updateHud();
 
+  if (pendingResetTimer !== null) window.clearTimeout(pendingResetTimer);
   pendingResetTimer = window.setTimeout(() => {
+    pendingResetTimer = null;
     activeDisc = null;
     if (sunkCount >= course.baskets.length) {
       showRoundComplete();
@@ -319,7 +342,9 @@ function handleWaterSplash(): void {
   updateHud();
   showToast('Splash! +1 Penalty Stroke', 1900);
 
+  if (pendingResetTimer !== null) window.clearTimeout(pendingResetTimer);
   pendingResetTimer = window.setTimeout(() => {
+    pendingResetTimer = null;
     activeDisc = null;
     lie = { ...lastSafeLie };
     focusOn(lie.x, lie.y, getPlayZoom());
@@ -332,7 +357,6 @@ function handleCameToRest(pos: Vec3): void {
   lastSafeLie = { ...lie };
   activeDisc = null;
 
-  // Auto-select putter when close to an unsunk basket for cozy flow
   const nearBasket = course.baskets.some(
     (b) => !b.sunk && Math.hypot(b.x - lie.x, b.y - lie.y) < 3.4,
   );
@@ -343,16 +367,33 @@ function handleCameToRest(pos: Vec3): void {
   focusOn(lie.x, lie.y, getPlayZoom());
 }
 
-// --- Input handling (Slingshot drag + 2-finger pinch/pan) ---
+function normalizeAngleDelta(delta: number): number {
+  let d = delta;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+// --- Input handling (Slingshot drag + 2-finger pinch/pan/twist + right-click orbit) ---
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
 canvas.addEventListener('pointerdown', (e) => {
   if (!menuModal.classList.contains('hidden') || !summaryModal.classList.contains('hidden')) {
     return;
   }
+
+  // Right-click drag rotates camera smoothly on desktop
+  if (e.button === 2) {
+    canvas.setPointerCapture(e.pointerId);
+    orbitPointerId = e.pointerId;
+    orbitLastX = e.clientX;
+    return;
+  }
+
   canvas.setPointerCapture(e.pointerId);
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
   if (activePointers.size === 2) {
-    // Cancel slingshot aim and start 2-finger pinch/pan
     dragPointerId = null;
     aim.dragging = false;
     aim.previewPoints = [];
@@ -360,6 +401,7 @@ canvas.addEventListener('pointerdown', (e) => {
     lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
     lastPinchMidX = (pts[0].x + pts[1].x) * 0.5;
     lastPinchMidY = (pts[0].y + pts[1].y) * 0.5;
+    lastPinchAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
     return;
   }
 
@@ -380,6 +422,13 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerId === orbitPointerId) {
+    const dx = e.clientX - orbitLastX;
+    orbitLastX = e.clientX;
+    cam.targetYaw += dx * 0.008;
+    return;
+  }
+
   if (!activePointers.has(e.pointerId)) return;
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -388,21 +437,30 @@ canvas.addEventListener('pointermove', (e) => {
     const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
     const midX = (pts[0].x + pts[1].x) * 0.5;
     const midY = (pts[0].y + pts[1].y) * 0.5;
+    const ang = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
 
     if (lastPinchDist > 10) {
       const scale = dist / lastPinchDist;
       cam.targetZoom = Math.max(0.42, Math.min(1.65, cam.targetZoom * scale));
     }
+
+    // Two-finger twist rotates the camera smoothly
+    const dAng = normalizeAngleDelta(ang - lastPinchAngle);
+    if (Math.abs(dAng) < 0.4) {
+      cam.targetYaw += dAng;
+    }
+
+    // Rotated two-finger pan
     const dx = midX - lastPinchMidX;
     const dy = midY - lastPinchMidY;
-    // Pan in isometric world space
-    const panScale = 1 / (26 * cam.zoom);
-    cam.targetX -= (dx * 0.5 + dy) * panScale;
-    cam.targetY -= (dy - dx * 0.5) * panScale;
+    const worldDelta = screenDeltaToWorldDelta(dx, dy, cam);
+    cam.targetX -= worldDelta.x;
+    cam.targetY -= worldDelta.y;
 
     lastPinchDist = dist;
     lastPinchMidX = midX;
     lastPinchMidY = midY;
+    lastPinchAngle = ang;
     return;
   }
 
@@ -418,8 +476,7 @@ canvas.addEventListener('pointermove', (e) => {
   }
 
   aim.dragging = true;
-  // Slingshot: pull back to throw forward
-  aim.aimAngle = screenVecToWorldAngle(-pullX, -pullY);
+  aim.aimAngle = screenVecToWorldAngle(-pullX, -pullY, cam.yaw);
   aim.power = Math.min(1, (pullDist - 14) / 155);
   aim.previewPoints = predictFlightArc(
     lie,
@@ -433,6 +490,10 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function releasePointer(e: PointerEvent): void {
+  if (e.pointerId === orbitPointerId) {
+    orbitPointerId = null;
+    return;
+  }
   activePointers.delete(e.pointerId);
   if (e.pointerId !== dragPointerId) return;
   dragPointerId = null;
@@ -464,6 +525,63 @@ canvas.addEventListener(
   },
   { passive: false },
 );
+
+// Keyboard rotation (Q/E or Left/Right arrows)
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'q' || e.key === 'Q' || e.key === 'ArrowLeft') {
+    cam.targetYaw -= Math.PI / 4;
+  } else if (e.key === 'e' || e.key === 'E' || e.key === 'ArrowRight') {
+    cam.targetYaw += Math.PI / 4;
+  }
+});
+
+// --- Camera Rotate Buttons (tap = 45° step, hold = continuous spin) ---
+let holdSpinDir = 0;
+function bindRotateButton(btn: HTMLElement, dir: number): void {
+  let holdTimer: number | null = null;
+  let held = false;
+
+  const start = (e: PointerEvent) => {
+    e.preventDefault();
+    held = false;
+    holdTimer = window.setTimeout(() => {
+      held = true;
+      holdSpinDir = dir;
+    }, 220);
+  };
+
+  const stop = () => {
+    if (holdTimer !== null) {
+      window.clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (!held) {
+      sound.playClick();
+      cam.targetYaw += dir * (Math.PI / 4);
+    }
+    if (holdSpinDir === dir) holdSpinDir = 0;
+  };
+
+  btn.addEventListener('pointerdown', start);
+  btn.addEventListener('pointerup', stop);
+  btn.addEventListener('pointerleave', () => {
+    if (holdTimer !== null) {
+      window.clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holdSpinDir === dir) holdSpinDir = 0;
+  });
+  btn.addEventListener('pointercancel', () => {
+    if (holdTimer !== null) {
+      window.clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holdSpinDir === dir) holdSpinDir = 0;
+  });
+}
+
+bindRotateButton(btnRotLeft, -1);
+bindRotateButton(btnRotRight, 1);
 
 // --- UI Button Bindings ---
 btnHand.addEventListener('click', () => {
@@ -561,7 +679,6 @@ document.getElementById('btn-share-score')!.addEventListener('click', async () =
   }
 });
 
-// Close modal on backdrop tap
 menuModal.addEventListener('click', (e) => {
   if (e.target === menuModal) menuModal.classList.add('hidden');
 });
@@ -582,6 +699,11 @@ function loop(now: number): void {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
   const timeSec = now / 1000;
+
+  // Continuous camera spin while holding rotate button
+  if (holdSpinDir !== 0) {
+    cam.targetYaw += holdSpinDir * dt * 1.9;
+  }
 
   // Update disc physics
   if (activeDisc && activeDisc.inFlight) {
@@ -629,11 +751,16 @@ function loop(now: number): void {
   cam.x += (cam.targetX - cam.x) * camLerp;
   cam.y += (cam.targetY - cam.y) * camLerp;
   cam.zoom += (cam.targetZoom - cam.zoom) * camLerp;
+  cam.yaw += (cam.targetYaw - cam.yaw) * Math.min(1, dt * 9);
 
-  // Update ambient wind ribbons
+  // Keep wind compass synced with rotated camera yaw
+  if (Math.abs(cam.yaw - lastCompassYaw) > 0.005 || Number.isNaN(lastCompassYaw)) {
+    lastCompassYaw = cam.yaw;
+    drawWindCompass(windCompassCanvas, course.wind, theme, cam.yaw);
+  }
+
   renderer.updateWindRibbons(course.wind, dt);
 
-  // Render scene
   renderer.render(
     ctx,
     window.innerWidth,
@@ -652,7 +779,6 @@ function loop(now: number): void {
   requestAnimationFrame(loop);
 }
 
-// Initialize
 applyTheme(theme);
 loadCourse('daily');
 if (hasThrownOnce) elAimHint.classList.add('hidden');

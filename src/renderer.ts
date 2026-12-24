@@ -19,9 +19,11 @@ export interface Camera {
   x: number;
   y: number;
   zoom: number;
+  yaw: number;
   targetX: number;
   targetY: number;
   targetZoom: number;
+  targetYaw: number;
 }
 
 export interface AimState {
@@ -134,33 +136,84 @@ export function worldToScreen(
 
   const dx = wx - cam.x;
   const dy = wy - cam.y;
+  const cos = Math.cos(cam.yaw);
+  const sin = Math.sin(cam.yaw);
+  const rx = dx * cos - dy * sin;
+  const ry = dx * sin + dy * cos;
+
   return {
-    x: viewW * 0.5 + (dx - dy) * (tw * 0.5),
-    y: viewH * 0.52 + (dx + dy) * (th * 0.5) - wz * zs,
+    x: viewW * 0.5 + (rx - ry) * (tw * 0.5),
+    y: viewH * 0.52 + (rx + ry) * (th * 0.5) - wz * zs,
   };
 }
 
+export function worldDepth(wx: number, wy: number, cam: Camera): number {
+  const dx = wx - cam.x;
+  const dy = wy - cam.y;
+  const cos = Math.cos(cam.yaw);
+  const sin = Math.sin(cam.yaw);
+  const rx = dx * cos - dy * sin;
+  const ry = dx * sin + dy * cos;
+  return rx + ry;
+}
+
 /**
- * Converts a screen drag vector (dx, dy) into a world XY direction angle (radians).
+ * Converts a screen drag vector (dx, dy) into a world XY direction angle (radians),
+ * accounting for the current camera yaw rotation.
  */
-export function screenVecToWorldAngle(sdx: number, sdy: number): number {
-  // Inverse of: sx = (wx - wy) * tw/2, sy = (wx + wy) * th/2
+export function screenVecToWorldAngle(sdx: number, sdy: number, camYaw: number): number {
   const a = sdx / (BASE_TILE_W * 0.5);
   const b = sdy / (BASE_TILE_H * 0.5);
-  const wx = (a + b) * 0.5;
-  const wy = (b - a) * 0.5;
+  const rx = (a + b) * 0.5;
+  const ry = (b - a) * 0.5;
+  const cos = Math.cos(camYaw);
+  const sin = Math.sin(camYaw);
+  const wx = rx * cos + ry * sin;
+  const wy = -rx * sin + ry * cos;
   return Math.atan2(wy, wx);
 }
 
 /**
- * Converts a world XY vector into screen XY direction (for wind compass alignment).
+ * Converts a screen pan delta (dx, dy) into a world XY pan delta, accounting for cam.yaw & cam.zoom.
  */
-export function worldVecToScreenVec(wx: number, wy: number): Vec2 {
+export function screenDeltaToWorldDelta(sdx: number, sdy: number, cam: Camera): Vec2 {
+  const a = sdx / (BASE_TILE_W * 0.5 * cam.zoom);
+  const b = sdy / (BASE_TILE_H * 0.5 * cam.zoom);
+  const rx = (a + b) * 0.5;
+  const ry = (b - a) * 0.5;
+  const cos = Math.cos(cam.yaw);
+  const sin = Math.sin(cam.yaw);
   return {
-    x: (wx - wy) * (BASE_TILE_W * 0.5),
-    y: (wx + wy) * (BASE_TILE_H * 0.5),
+    x: rx * cos + ry * sin,
+    y: -rx * sin + ry * cos,
   };
 }
+
+/**
+ * Converts a world XY vector into screen XY direction (for wind compass & tree sway alignment).
+ */
+export function worldVecToScreenVec(wx: number, wy: number, camYaw: number): Vec2 {
+  const cos = Math.cos(camYaw);
+  const sin = Math.sin(camYaw);
+  const rx = wx * cos - wy * sin;
+  const ry = wx * sin + wy * cos;
+  return {
+    x: (rx - ry) * (BASE_TILE_W * 0.5),
+    y: (rx + ry) * (BASE_TILE_H * 0.5),
+  };
+}
+
+const TILE_EDGES: ReadonlyArray<{
+  cA: number;
+  cB: number;
+  dx: number;
+  dy: number;
+}> = [
+  { cA: 0, cB: 1, dx: 0, dy: -1 }, // North
+  { cA: 1, cB: 2, dx: 1, dy: 0 },  // East
+  { cA: 2, cB: 3, dx: 0, dy: 1 },  // South
+  { cA: 3, cB: 0, dx: -1, dy: 0 }, // West
+];
 
 export class GameRenderer {
   private windRibbons: WindRibbon[] = [];
@@ -218,6 +271,8 @@ export class GameRenderer {
     const tw = BASE_TILE_W * cam.zoom;
     const th = BASE_TILE_H * cam.zoom;
     const zs = BASE_Z_SCALE * cam.zoom;
+    const cos = Math.cos(cam.yaw);
+    const sin = Math.sin(cam.yaw);
 
     // 1. Background ocean gradient
     const bgGrad = ctx.createLinearGradient(0, 0, 0, viewH);
@@ -241,117 +296,151 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // 2. Render isometric terrain tiles back-to-front
+    // Precompute which of the 4 cardinal tile edges face the camera at current cam.yaw
+    const visibleEdges = TILE_EDGES.map((e) => {
+      const rnx = e.dx * cos - e.dy * sin;
+      const rny = e.dx * sin + e.dy * cos;
+      return {
+        ...e,
+        facing: rnx + rny,
+        sideX: rnx - rny,
+      };
+    }).filter((e) => e.facing > 0.001);
+
+    // 2. Collect and depth-sort terrain tiles back-to-front for arbitrary camera yaw
+    const tiles: Array<{ x: number; y: number; depth: number }> = [];
     for (let y = 0; y < course.height; y++) {
       for (let x = 0; x < course.width; x++) {
-        const cell = course.cells[y][x];
-        if (cell.elevation === 0) continue;
+        if (course.cells[y][x].elevation === 0) continue;
+        tiles.push({ x, y, depth: worldDepth(x + 0.5, y + 0.5, cam) });
+      }
+    }
+    tiles.sort((a, b) => a.depth - b.depth);
 
-        const zTop = cell.elevation * ELEVATION_STEP;
-        const pTop = worldToScreen(x + 0.5, y + 0.5, zTop, cam, viewW, viewH);
+    for (const { x, y } of tiles) {
+      const cell = course.cells[y][x];
+      const zTop = cell.elevation * ELEVATION_STEP;
+      const pCenter = worldToScreen(x + 0.5, y + 0.5, zTop, cam, viewW, viewH);
 
-        // Frustum cull
-        if (
-          pTop.x < -tw * 1.5 ||
-          pTop.x > viewW + tw * 1.5 ||
-          pTop.y < -zs * 5 ||
-          pTop.y > viewH + zs * 5
-        ) {
-          continue;
-        }
+      // Frustum cull
+      if (
+        pCenter.x < -tw * 1.6 ||
+        pCenter.x > viewW + tw * 1.6 ||
+        pCenter.y < -zs * 5.5 ||
+        pCenter.y > viewH + zs * 5.5
+      ) {
+        continue;
+      }
 
-        const halfW = tw * 0.5 + 0.45;
-        const halfH = th * 0.5 + 0.45;
-        const cliffH = zTop * zs + 6 * cam.zoom;
+      const c0 = worldToScreen(x, y, zTop, cam, viewW, viewH);
+      const c1 = worldToScreen(x + 1, y, zTop, cam, viewW, viewH);
+      const c2 = worldToScreen(x + 1, y + 1, zTop, cam, viewW, viewH);
+      const c3 = worldToScreen(x, y + 1, zTop, cam, viewW, viewH);
+      const corners = [c0, c1, c2, c3];
 
-        // Shoreline ripple if adjacent to water
-        const nearWater =
-          y + 1 >= course.height ||
-          x + 1 >= course.width ||
-          course.cells[y + 1][x].elevation === 0 ||
-          course.cells[y][x + 1].elevation === 0;
-        if (nearWater) {
-          const pWater = worldToScreen(x + 0.5, y + 0.5, 0, cam, viewW, viewH);
-          const pulse = 1 + Math.sin(time * 2.1 + x * 0.6 + y * 0.5) * 0.05;
-          ctx.fillStyle = pal.waterShore;
-          ctx.beginPath();
-          ctx.moveTo(pWater.x, pWater.y - halfH * 1.08 * pulse);
-          ctx.lineTo(pWater.x + halfW * 1.08 * pulse, pWater.y);
-          ctx.lineTo(pWater.x, pWater.y + halfH * 1.08 * pulse);
-          ctx.lineTo(pWater.x - halfW * 1.08 * pulse, pWater.y);
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        // Left cliff face (facing +y)
-        const southElev = y + 1 < course.height ? course.cells[y + 1][x].elevation : 0;
-        if (southElev < cell.elevation) {
-          const drop = (cell.elevation - southElev) * ELEVATION_STEP * zs + (southElev === 0 ? 5 * cam.zoom : 1);
-          ctx.fillStyle = cell.type === 'sand' ? pal.sandCliffLeft : pal.cliffLeft;
-          ctx.beginPath();
-          ctx.moveTo(pTop.x - halfW, pTop.y);
-          ctx.lineTo(pTop.x, pTop.y + halfH);
-          ctx.lineTo(pTop.x, pTop.y + halfH + Math.min(cliffH, drop));
-          ctx.lineTo(pTop.x - halfW, pTop.y + Math.min(cliffH, drop));
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        // Right cliff face (facing +x)
-        const eastElev = x + 1 < course.width ? course.cells[y][x + 1].elevation : 0;
-        if (eastElev < cell.elevation) {
-          const drop = (cell.elevation - eastElev) * ELEVATION_STEP * zs + (eastElev === 0 ? 5 * cam.zoom : 1);
-          ctx.fillStyle = cell.type === 'sand' ? pal.sandCliffRight : pal.cliffRight;
-          ctx.beginPath();
-          ctx.moveTo(pTop.x + halfW, pTop.y);
-          ctx.lineTo(pTop.x, pTop.y + halfH);
-          ctx.lineTo(pTop.x, pTop.y + halfH + Math.min(cliffH, drop));
-          ctx.lineTo(pTop.x + halfW, pTop.y + Math.min(cliffH, drop));
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        // Top diamond face
-        ctx.fillStyle = this.tileColor(cell.type, cell.elevation, pal);
+      // Shoreline foam ripple if adjacent to water on any visible side
+      const nearWater = visibleEdges.some((e) => {
+        const nx = x + e.dx;
+        const ny = y + e.dy;
+        return nx < 0 || ny < 0 || nx >= course.width || ny >= course.height || course.cells[ny][nx].elevation === 0;
+      });
+      if (nearWater) {
+        const w0 = worldToScreen(x, y, 0, cam, viewW, viewH);
+        const w1 = worldToScreen(x + 1, y, 0, cam, viewW, viewH);
+        const w2 = worldToScreen(x + 1, y + 1, 0, cam, viewW, viewH);
+        const w3 = worldToScreen(x, y + 1, 0, cam, viewW, viewH);
+        const wc = worldToScreen(x + 0.5, y + 0.5, 0, cam, viewW, viewH);
+        const pulse = 1.07 + Math.sin(time * 2.1 + x * 0.6 + y * 0.5) * 0.05;
+        ctx.fillStyle = pal.waterShore;
         ctx.beginPath();
-        ctx.moveTo(pTop.x, pTop.y - halfH);
-        ctx.lineTo(pTop.x + halfW, pTop.y);
-        ctx.lineTo(pTop.x, pTop.y + halfH);
-        ctx.lineTo(pTop.x - halfW, pTop.y);
+        ctx.moveTo(wc.x + (w0.x - wc.x) * pulse, wc.y + (w0.y - wc.y) * pulse);
+        ctx.lineTo(wc.x + (w1.x - wc.x) * pulse, wc.y + (w1.y - wc.y) * pulse);
+        ctx.lineTo(wc.x + (w2.x - wc.x) * pulse, wc.y + (w2.y - wc.y) * pulse);
+        ctx.lineTo(wc.x + (w3.x - wc.x) * pulse, wc.y + (w3.y - wc.y) * pulse);
         ctx.closePath();
         ctx.fill();
+      }
 
-        // Subtle checkerboard mowing texture on fairways
-        if (cell.type === 'fairway' && (x + y) % 2 === 0) {
-          ctx.fillStyle = theme === 'dusk' ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.08)';
-          ctx.fill();
-        }
+      // Draw front-facing cliff walls
+      const cliffMaxH = zTop * zs + 6 * cam.zoom;
+      for (const edge of visibleEdges) {
+        const nx = x + edge.dx;
+        const ny = y + edge.dy;
+        const neighborElev =
+          nx >= 0 && ny >= 0 && nx < course.width && ny < course.height
+            ? course.cells[ny][nx].elevation
+            : 0;
+        if (neighborElev >= cell.elevation) continue;
 
-        // Tee pad wooden plank detail
-        if (cell.type === 'tee') {
-          ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-          ctx.lineWidth = Math.max(1, 1.4 * cam.zoom);
-          ctx.beginPath();
-          ctx.moveTo(pTop.x, pTop.y - halfH * 0.65);
-          ctx.lineTo(pTop.x + halfW * 0.65, pTop.y);
-          ctx.lineTo(pTop.x, pTop.y + halfH * 0.65);
-          ctx.lineTo(pTop.x - halfW * 0.65, pTop.y);
-          ctx.closePath();
-          ctx.stroke();
-        }
+        const drop = Math.min(
+          cliffMaxH,
+          (cell.elevation - neighborElev) * ELEVATION_STEP * zs + (neighborElev === 0 ? 5 * cam.zoom : 1.5),
+        );
+        const pA = corners[edge.cA];
+        const pB = corners[edge.cB];
+        const isLeft = edge.sideX < 0;
+        ctx.fillStyle =
+          cell.type === 'sand'
+            ? isLeft
+              ? pal.sandCliffLeft
+              : pal.sandCliffRight
+            : isLeft
+              ? pal.cliffLeft
+              : pal.cliffRight;
 
-        // Putting green circle ring
-        if (cell.type === 'green') {
-          ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-          ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
-          ctx.beginPath();
-          ctx.ellipse(pTop.x, pTop.y, tw * 0.36, th * 0.36, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
+        ctx.beginPath();
+        ctx.moveTo(pA.x, pA.y);
+        ctx.lineTo(pB.x, pB.y);
+        ctx.lineTo(pB.x, pB.y + drop);
+        ctx.lineTo(pA.x, pA.y + drop);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Top diamond face (with tiny same-color stroke to prevent subpixel seams at arbitrary yaw)
+      const fillCol = this.tileColor(cell.type, cell.elevation, pal);
+      ctx.fillStyle = fillCol;
+      ctx.strokeStyle = fillCol;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(c0.x, c0.y);
+      ctx.lineTo(c1.x, c1.y);
+      ctx.lineTo(c2.x, c2.y);
+      ctx.lineTo(c3.x, c3.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle checkerboard mowing texture on fairways
+      if (cell.type === 'fairway' && (x + y) % 2 === 0) {
+        ctx.fillStyle = theme === 'dusk' ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.08)';
+        ctx.fill();
+      }
+
+      // Tee pad outline detail
+      if (cell.type === 'tee') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+        ctx.lineWidth = Math.max(1, 1.4 * cam.zoom);
+        ctx.beginPath();
+        ctx.moveTo(pCenter.x + (c0.x - pCenter.x) * 0.65, pCenter.y + (c0.y - pCenter.y) * 0.65);
+        ctx.lineTo(pCenter.x + (c1.x - pCenter.x) * 0.65, pCenter.y + (c1.y - pCenter.y) * 0.65);
+        ctx.lineTo(pCenter.x + (c2.x - pCenter.x) * 0.65, pCenter.y + (c2.y - pCenter.y) * 0.65);
+        ctx.lineTo(pCenter.x + (c3.x - pCenter.x) * 0.65, pCenter.y + (c3.y - pCenter.y) * 0.65);
+        ctx.closePath();
+        ctx.stroke();
+      }
+
+      // Putting green circle ring
+      if (cell.type === 'green') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = Math.max(1, 1.3 * cam.zoom);
+        ctx.beginPath();
+        ctx.ellipse(pCenter.x, pCenter.y, tw * 0.36, th * 0.36, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
     }
 
-    // 3. Draw aim preview arc under/over props
+    // 3. Draw aim preview arc
     if (aim.dragging && aim.previewPoints.length > 1) {
       this.drawAimPreview(ctx, course, cam, viewW, viewH, pal, aim, selectedDiscColor);
     }
@@ -362,34 +451,33 @@ export class GameRenderer {
 
     for (const rock of course.rocks) {
       items.push({
-        depth: rock.x + rock.y,
+        depth: worldDepth(rock.x, rock.y, cam),
         draw: () => this.drawRock(ctx, rock, cam, viewW, viewH, pal),
       });
     }
 
     for (const tree of course.trees) {
       items.push({
-        depth: tree.x + tree.y,
+        depth: worldDepth(tree.x, tree.y, cam),
         draw: () => this.drawTree(ctx, tree, course.wind, time, cam, viewW, viewH, pal),
       });
     }
 
     for (const basket of course.baskets) {
       items.push({
-        depth: basket.x + basket.y,
+        depth: worldDepth(basket.x, basket.y, cam),
         draw: () => this.drawBasket(ctx, basket, time, cam, viewW, viewH, pal, theme),
       });
     }
 
     if (activeDisc) {
       items.push({
-        depth: activeDisc.pos.x + activeDisc.pos.y + 0.05,
+        depth: worldDepth(activeDisc.pos.x, activeDisc.pos.y, cam) + 0.05,
         draw: () => this.drawActiveDisc(ctx, activeDisc, course, cam, viewW, viewH, pal),
       });
     } else {
-      // Resting disc at current lie
       items.push({
-        depth: lie.x + lie.y + 0.05,
+        depth: worldDepth(lie.x, lie.y, cam) + 0.05,
         draw: () => this.drawRestingDisc(ctx, lie, selectedDiscColor, time, cam, viewW, viewH, pal),
       });
     }
@@ -399,7 +487,7 @@ export class GameRenderer {
       it.draw();
     }
 
-    // 5. Particles (leaves, splashes, chain sparkles)
+    // 5. Particles
     this.drawParticles(ctx, particles, cam, viewW, viewH);
 
     // 6. Floating wind ribbons across the island
@@ -467,12 +555,10 @@ export class GameRenderer {
     const h = tree.height * zScale;
     const r = tree.canopyRadius * BASE_TILE_W * 0.52 * cam.zoom;
 
-    // Gentle wind sway in screen wind direction
-    const sw = worldVecToScreenVec(wind.vx, wind.vy);
+    const sw = worldVecToScreenVec(wind.vx, wind.vy, cam.yaw);
     const swayAmt = (0.35 + Math.sin(time * 2.4 + tree.swayPhase) * 0.25) * Math.min(2.2, wind.mph * 0.14);
     const swayX = Math.max(-7, Math.min(7, sw.x * 0.035 * swayAmt)) * cam.zoom;
 
-    // Ground shadow
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
     ctx.ellipse(base.x + 4 * cam.zoom, base.y + 2 * cam.zoom, r * 0.95, r * 0.46, 0, 0, Math.PI * 2);
@@ -490,13 +576,11 @@ export class GameRenderer {
       return;
     }
 
-    // Trunk
     const trunkW = Math.max(2.5, 4.2 * cam.zoom);
     ctx.fillStyle = tree.kind === 'birch' ? pal.birchTrunk : pal.trunk;
     ctx.fillRect(base.x - trunkW * 0.5, base.y - h * 0.42, trunkW, h * 0.44);
 
     if (tree.kind === 'pine') {
-      // 3 crisp isometric pine tiers
       const tiers = [
         { yOff: 0.32, w: 1.0, hFrac: 0.36 },
         { yOff: 0.54, w: 0.8, hFrac: 0.34 },
@@ -509,7 +593,6 @@ export class GameRenderer {
         const yTop = yBot - h * t.hFrac;
         const w = r * t.w;
 
-        // Left sunlit half
         ctx.fillStyle = pal.pineLight;
         ctx.beginPath();
         ctx.moveTo(base.x + tierSway, yTop);
@@ -518,7 +601,6 @@ export class GameRenderer {
         ctx.closePath();
         ctx.fill();
 
-        // Right shaded half
         ctx.fillStyle = pal.pineDark;
         ctx.beginPath();
         ctx.moveTo(base.x + tierSway, yTop);
@@ -528,7 +610,6 @@ export class GameRenderer {
         ctx.fill();
       }
     } else {
-      // Birch / cozy round tree
       const cy = base.y - h * 0.68;
       ctx.fillStyle = pal.birchDark;
       ctx.beginPath();
@@ -557,7 +638,6 @@ export class GameRenderer {
     const poleH = 26 * z;
     const swing = basket.chainSwing * 6 * z;
 
-    // Subtle glowing ring on ground for unsunk baskets
     if (!basket.sunk) {
       const pulse = 0.85 + 0.15 * Math.sin(time * 3 + basket.id);
       ctx.strokeStyle = basket.color;
@@ -569,13 +649,11 @@ export class GameRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // Shadow
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
     ctx.ellipse(base.x + 3 * z, base.y + 1.5 * z, 9 * z, 4.5 * z, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Center steel pole
     ctx.strokeStyle = '#cfd8e3';
     ctx.lineWidth = Math.max(1.8, 2.4 * z);
     ctx.beginPath();
@@ -583,7 +661,6 @@ export class GameRenderer {
     ctx.lineTo(base.x, base.y - poleH);
     ctx.stroke();
 
-    // Lower catching tray
     const trayY = base.y - poleH * 0.48;
     ctx.fillStyle = basket.sunk ? '#6e7f91' : '#e2e8f0';
     ctx.strokeStyle = '#475569';
@@ -593,7 +670,6 @@ export class GameRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Hanging metallic chains
     const topY = base.y - poleH * 0.92;
     ctx.strokeStyle = basket.sunk ? 'rgba(200,210,220,0.45)' : '#f1f5f9';
     ctx.lineWidth = Math.max(0.8, 1.1 * z);
@@ -610,7 +686,6 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Color-coded top band
     ctx.fillStyle = basket.sunk ? '#5c6b7a' : basket.color;
     ctx.beginPath();
     ctx.ellipse(base.x, topY, 9.2 * z, 4.2 * z, 0, 0, Math.PI * 2);
@@ -619,7 +694,6 @@ export class GameRenderer {
     ctx.lineWidth = Math.max(0.8, 1.1 * z);
     ctx.stroke();
 
-    // Floating crisp marker pill above basket
     const badgeY = topY - 13 * z + Math.sin(time * 2.5 + basket.id) * 1.5 * z;
     ctx.fillStyle = basket.sunk ? 'rgba(30, 41, 59, 0.72)' : basket.color;
     ctx.beginPath();
@@ -646,7 +720,6 @@ export class GameRenderer {
     const p = worldToScreen(lie.x, lie.y, lie.z + 0.08, cam, viewW, viewH);
     const z = cam.zoom;
 
-    // Gentle beacon ring so player always spots their lie immediately
     const pulse = 0.8 + 0.2 * Math.sin(time * 4);
     ctx.strokeStyle = color;
     ctx.globalAlpha = 0.5 * pulse;
@@ -656,13 +729,11 @@ export class GameRenderer {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    // Shadow
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
     ctx.ellipse(p.x + 1.5 * z, p.y + 2 * z, 7.2 * z, 3.8 * z, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Disc body
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.ellipse(p.x, p.y, 7.2 * z, 3.8 * z, 0, 0, Math.PI * 2);
@@ -683,7 +754,6 @@ export class GameRenderer {
   ): void {
     const z = cam.zoom;
 
-    // Ribbon trail
     if (d.trail.length > 1) {
       ctx.lineCap = 'round';
       for (let i = 1; i < d.trail.length; i++) {
@@ -701,7 +771,6 @@ export class GameRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // Ground shadow directly beneath disc
     const gz = getTerrainHeightAt(course, d.pos.x, d.pos.y);
     const alt = Math.max(0, d.pos.z - gz);
     const shadowScale = Math.max(0.45, 1 - alt * 0.14);
@@ -711,25 +780,21 @@ export class GameRenderer {
     ctx.ellipse(pShadow.x, pShadow.y, 7.5 * z * shadowScale, 3.8 * z * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Flying disc tilted by its aerodynamic bank angle!
     const p = worldToScreen(d.pos.x, d.pos.y, d.pos.z, cam, viewW, viewH);
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(Math.max(-0.55, Math.min(0.55, d.bank * 0.65)));
 
-    // Rim underside
     ctx.fillStyle = d.disc.rimColor;
     ctx.beginPath();
     ctx.ellipse(0, 1.4 * z, 7.6 * z, 3.9 * z, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Flight plate top
     ctx.fillStyle = d.disc.color;
     ctx.beginPath();
     ctx.ellipse(0, 0, 7.6 * z, 3.7 * z, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Specular highlight
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     ctx.beginPath();
     ctx.ellipse(-2 * z, -0.8 * z, 3 * z, 1.2 * z, -0.2, 0, Math.PI * 2);
@@ -750,7 +815,6 @@ export class GameRenderer {
     const z = cam.zoom;
     const pts = aim.previewPoints;
 
-    // Ground shadow dotted line
     for (let i = 1; i < pts.length; i++) {
       const pt = pts[i];
       const gz = getTerrainHeightAt(course, pt.x, pt.y);
@@ -763,7 +827,6 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // 3D arc dots
     for (let i = 1; i < pts.length; i++) {
       const pt = pts[i];
       const sp = worldToScreen(pt.x, pt.y, pt.z, cam, viewW, viewH);
@@ -775,7 +838,6 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // Landing target ring (natural no-wind landing zone)
     const end = pts[pts.length - 1];
     const endG = getTerrainHeightAt(course, end.x, end.y);
     const ep = worldToScreen(end.x, end.y, endG + 0.04, cam, viewW, viewH);
@@ -858,7 +920,12 @@ export class GameRenderer {
   }
 }
 
-export function drawWindCompass(canvas: HTMLCanvasElement, wind: WindState, theme: ThemeMode): void {
+export function drawWindCompass(
+  canvas: HTMLCanvasElement,
+  wind: WindState,
+  theme: ThemeMode,
+  camYaw: number,
+): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const w = canvas.width;
@@ -869,22 +936,19 @@ export function drawWindCompass(canvas: HTMLCanvasElement, wind: WindState, them
 
   ctx.clearRect(0, 0, w, h);
 
-  // Outer dial
   ctx.strokeStyle = theme === 'dusk' ? 'rgba(205, 225, 255, 0.25)' : 'rgba(25, 45, 65, 0.2)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Screen-aligned wind vector so arrow matches isometric wind ribbons 1:1
-  const sv = worldVecToScreenVec(Math.cos(wind.angle), Math.sin(wind.angle));
+  const sv = worldVecToScreenVec(Math.cos(wind.angle), Math.sin(wind.angle), camYaw);
   const ang = Math.atan2(sv.y, sv.x);
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(ang);
 
-  // Arrow shaft
   ctx.strokeStyle = theme === 'dusk' ? '#7fd4ff' : '#1b7a9e';
   ctx.lineWidth = 2.6;
   ctx.lineCap = 'round';
@@ -893,7 +957,6 @@ export function drawWindCompass(canvas: HTMLCanvasElement, wind: WindState, them
   ctx.lineTo(r * 0.58, 0);
   ctx.stroke();
 
-  // Arrow head
   ctx.fillStyle = theme === 'dusk' ? '#7fd4ff' : '#1b7a9e';
   ctx.beginPath();
   ctx.moveTo(r * 0.72, 0);
