@@ -1025,12 +1025,13 @@ export class GameRenderer {
     const sunY = -0.35;
     const sunZ = 0.74;
 
-    // Camera view direction pointing toward the orthographic isometric camera
+    // Exact orthographic view direction pointing toward the isometric camera
     const cosY = Math.cos(cam.yaw);
     const sinY = Math.sin(cam.yaw);
+    const camZWeight = BASE_TILE_H / BASE_Z_SCALE;
     const rawCamX = cosY + sinY;
     const rawCamY = cosY - sinY;
-    const rawCamZ = 1.45;
+    const rawCamZ = camZWeight;
     const camLen = Math.hypot(rawCamX, rawCamY, rawCamZ) || 1;
     const toCamX = rawCamX / camLen;
     const toCamY = rawCamY / camLen;
@@ -1105,7 +1106,7 @@ export class GameRenderer {
         p0,
         p1,
         p2,
-        depth: worldDepth(origin.x + mx, origin.y + my, cam) + mz * 0.12,
+        depth: worldDepth(origin.x + mx, origin.y + my, cam) + mz * camZWeight,
         fill: shadeHexColor(t.baseHex, shade),
         stroke: t.stroke,
       });
@@ -1514,7 +1515,8 @@ export class GameRenderer {
       // 'poly' — True 3D Low-Poly Faceted trees rendered layer-by-layer (trunk -> lower -> upper tiers)
       if (tree.kind !== 'bush') {
         const trunkTris: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
-        this.addPrism3D(trunkTris, 5, tree.trunkRadius * 0.9, tree.trunkRadius * 0.55, 0, h * 0.45, trunkHex, rotSeed);
+        const trunkTop = tree.kind === 'birch' ? h * 0.62 : h * 0.45;
+        this.addPrism3D(trunkTris, 5, tree.trunkRadius * 0.9, tree.trunkRadius * 0.55, 0, trunkTop, trunkHex, rotSeed);
         this.drawPolyTris3D(ctx, trunkTris, cam, viewW, viewH, origin);
       }
       if (tree.kind === 'pine') {
@@ -1539,19 +1541,19 @@ export class GameRenderer {
         this.addPrism3D(capTris, 7, r * 0.46, 0, h * 0.58, h * 0.88, birchHex, rotSeed + 0.2, 0, 0, swayWX * 0.2, swayWY * 0.2);
         this.drawPolyTris3D(ctx, capTris, cam, viewW, viewH, origin);
       } else {
-        // Low-poly multi-faceted 3D crystal crown (lower crown then upper crown)
+        // Low-poly multi-faceted 3D birch crown seated cleanly on the trunk
         const lowerCrown: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
-        this.addOctahedron3D(lowerCrown, swayWX * 0.65, swayWY * 0.65, h * 0.68, r * 0.82, h * 0.32, 6, rotSeed, birchHex);
+        this.addOctahedron3D(lowerCrown, swayWX * 0.65, swayWY * 0.65, h * 0.66, r * 0.78, h * 0.38, 6, rotSeed, birchHex);
         this.drawPolyTris3D(ctx, lowerCrown, cam, viewW, viewH, origin);
 
         const upperCrown: Array<{ a: Vec3; b: Vec3; c: Vec3; baseHex: string; center?: Vec3; stroke?: string }> = [];
         this.addOctahedron3D(
           upperCrown,
-          swayWX * 0.85 + Math.cos(rotSeed) * r * 0.26,
-          swayWY * 0.85 + Math.sin(rotSeed) * r * 0.26,
-          h * 0.78,
-          r * 0.56,
-          h * 0.24,
+          swayWX * 0.85 + Math.cos(rotSeed) * r * 0.24,
+          swayWY * 0.85 + Math.sin(rotSeed) * r * 0.24,
+          h * 0.8,
+          r * 0.54,
+          h * 0.26,
           6,
           rotSeed + 0.5,
           birchHex,
