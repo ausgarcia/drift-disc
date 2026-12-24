@@ -583,7 +583,7 @@ function releasePointer(e: PointerEvent): void {
 
   if (mode === 'aim' && aim.dragging && aim.power >= 0.08 && !activeDisc?.inFlight) {
     const spec = DISCS[selectedDiscId];
-    activeDisc = createThrownDisc(lie, aim.aimAngle, aim.power, spec, hand, releaseAngle);
+    activeDisc = createThrownDisc(lie, aim.aimAngle, aim.power, spec, hand, releaseAngle, course);
     totalStrokes += 1;
     strokesSinceLastSink += 1;
     hasThrownOnce = true;

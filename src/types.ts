@@ -134,6 +134,7 @@ export interface ActiveDisc {
   releaseAngle: ReleaseAngle;
   inFlight: boolean;
   groundBounces: number;
+  slideTime: number;
   flightTime: number;
   trail: Vec3[];
   hitWater: boolean;

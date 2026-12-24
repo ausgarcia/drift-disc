@@ -22,6 +22,75 @@ export interface StepEvents {
 const GRAVITY = 9.4;
 export const THROW_RELEASE_HEIGHT = 0.78;
 
+function computeTerrainPitchDelta(
+  origin: Vec3,
+  aimAngle: number,
+  launchSpeed: number,
+  disc: DiscSpec,
+  course?: Course,
+): number {
+  if (!course) return 0;
+
+  const dirX = Math.cos(aimAngle);
+  const dirY = Math.sin(aimAngle);
+  const estRange = launchSpeed * (disc.id === 'putter' ? 0.58 : disc.id === 'midrange' ? 0.75 : 0.9);
+
+  // 1. Sample land elevation along the aim ray
+  const sampleDists = [
+    1.5,
+    3.0,
+    Math.max(3.5, Math.min(6.0, estRange * 0.65)),
+    Math.max(4.5, Math.min(9.5, estRange)),
+  ];
+  const weights = disc.id === 'putter' ? [0.38, 0.34, 0.18, 0.1] : [0.22, 0.28, 0.28, 0.22];
+
+  let weightedSlope = 0;
+  let weightSum = 0;
+  for (let i = 0; i < sampleDists.length; i++) {
+    const dist = sampleDists[i];
+    const sx = origin.x + dirX * dist;
+    const sy = origin.y + dirY * dist;
+    const gz = getTerrainHeightAt(course, sx, sy);
+    if (gz <= 0.05) continue; // ignore water gaps
+    const slope = (gz - origin.z) / dist;
+    weightedSlope += slope * weights[i];
+    weightSum += weights[i];
+  }
+  let targetSlope = weightSum > 0 ? weightedSlope / weightSum : 0;
+
+  // 2. If aiming directly toward an unsunk basket, blend toward its exact elevation sightline
+  let bestBasketSlope: number | null = null;
+  let bestBasketScore = Infinity;
+  for (const b of course.baskets) {
+    if (b.sunk) continue;
+    const dx = b.x - origin.x;
+    const dy = b.y - origin.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1.1 || dist > Math.max(8, estRange * 1.45)) continue;
+    const dot = (dx * dirX + dy * dirY) / dist;
+    if (dot > 0.955) {
+      // Within ~17 deg of aim line
+      const score = (1 - dot) * 20 + dist * 0.15;
+      if (score < bestBasketScore) {
+        bestBasketScore = score;
+        bestBasketSlope = (b.z - origin.z) / dist;
+      }
+    }
+  }
+
+  if (bestBasketSlope !== null) {
+    targetSlope = bestBasketSlope * 0.65 + targetSlope * 0.35;
+  }
+
+  const clampedSlope = Math.max(-0.42, Math.min(0.55, targetSlope));
+  if (clampedSlope >= 0) {
+    const uphillGain = disc.id === 'putter' ? 1.08 : disc.id === 'midrange' ? 0.95 : 0.84;
+    return launchSpeed * clampedSlope * uphillGain;
+  }
+  const downhillGain = disc.id === 'putter' ? 0.78 : disc.id === 'midrange' ? 0.66 : 0.54;
+  return launchSpeed * clampedSlope * downhillGain;
+}
+
 export function createThrownDisc(
   origin: Vec3,
   aimAngle: number,
@@ -29,6 +98,7 @@ export function createThrownDisc(
   disc: DiscSpec,
   hand: HandStyle,
   releaseAngle: ReleaseAngle,
+  course?: Course,
 ): ActiveDisc {
   const clampedPower = Math.max(0.12, Math.min(1, power));
   const launchSpeed = disc.maxSpeed * (0.28 + 0.72 * clampedPower);
@@ -40,7 +110,9 @@ export function createThrownDisc(
   if (releaseAngle === 'hyzer') initBank = -0.52 * handSign;
   else if (releaseAngle === 'anhyzer') initBank = 0.52 * handSign;
 
-  const vz = launchSpeed * disc.launchLift * 0.82 * (0.85 + 0.22 * clampedPower);
+  const baseVz = launchSpeed * disc.launchLift * 0.82 * (0.85 + 0.22 * clampedPower);
+  const pitchDelta = computeTerrainPitchDelta(origin, aimAngle, launchSpeed, disc, course);
+  const vz = Math.max(-launchSpeed * 0.32, baseVz + pitchDelta);
 
   return {
     pos: { x: origin.x, y: origin.y, z: origin.z + THROW_RELEASE_HEIGHT },
@@ -56,6 +128,7 @@ export function createThrownDisc(
     releaseAngle,
     inFlight: true,
     groundBounces: 0,
+    slideTime: 0,
     flightTime: 0,
     trail: [{ x: origin.x, y: origin.y, z: origin.z + THROW_RELEASE_HEIGHT }],
     hitWater: false,
@@ -327,22 +400,42 @@ export function stepDiscPhysics(
         d.groundBounces += 1;
         events.groundSkip = { ...d.pos };
       } else {
-        // Project velocity onto slope plane and apply gentle downhill slide + friction
+        // Project velocity onto slope plane and apply realistic grass friction so disc stops on hills
+        d.slideTime += subDt;
         if (vn < 0) {
           d.vel.x -= vn * surf.nx;
           d.vel.y -= vn * surf.ny;
           d.vel.z -= vn * surf.nz;
         }
-        d.vel.x += surf.nx * GRAVITY * 0.35 * subDt;
-        d.vel.y += surf.ny * GRAVITY * 0.35 * subDt;
-        const slideDamp = Math.pow(surfaceFriction * 0.45, subDt * 6.5);
+        // Only apply gentle downhill slide on steeper slopes, fading out as grass catches the disc
+        const slopeMag = Math.hypot(surf.nx, surf.ny);
+        if (slopeMag > 0.24 && d.slideTime < 0.75) {
+          const pullFade = Math.max(0, 1 - d.slideTime / 0.75);
+          d.vel.x += surf.nx * GRAVITY * 0.24 * pullFade * subDt;
+          d.vel.y += surf.ny * GRAVITY * 0.24 * pullFade * subDt;
+        }
+
+        // Progressive viscous + linear grass braking so discs settle cleanly on any angled slope
+        const extraBrake = 1 + d.slideTime * 2.4;
+        const slideDamp = Math.pow(surfaceFriction * 0.42, subDt * 6.8 * extraBrake);
         d.vel.x *= slideDamp;
         d.vel.y *= slideDamp;
+
+        const curSpeed = Math.hypot(d.vel.x, d.vel.y);
+        const linearDecel = (cell.type === 'sand' ? 3.2 : 1.75) * subDt;
+        if (curSpeed <= linearDecel) {
+          d.vel.x = 0;
+          d.vel.y = 0;
+        } else {
+          const scale = (curSpeed - linearDecel) / curSpeed;
+          d.vel.x *= scale;
+          d.vel.y *= scale;
+        }
         d.vel.z = Math.min(0, d.vel.z);
         d.groundBounces += 1;
       }
 
-      if (Math.hypot(d.vel.x, d.vel.y) < 0.28 && d.vel.z <= 0.05) {
+      if ((Math.hypot(d.vel.x, d.vel.y) < 0.32 && d.vel.z <= 0.05) || d.slideTime > 1.35) {
         d.vel = { x: 0, y: 0, z: 0 };
         d.inFlight = false;
         events.cameToRest = { ...d.pos };
@@ -380,7 +473,7 @@ export function predictFlightArc(
   releaseAngle: ReleaseAngle,
   course: Course,
 ): Vec3[] {
-  const ghost = createThrownDisc(origin, aimAngle, power, disc, hand, releaseAngle);
+  const ghost = createThrownDisc(origin, aimAngle, power, disc, hand, releaseAngle, course);
   const zeroWind: WindState = { vx: 0, vy: 0, mph: 0, angle: 0 };
   const points: Vec3[] = [{ ...ghost.pos }];
   const dt = 0.035;
