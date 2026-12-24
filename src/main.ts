@@ -25,9 +25,7 @@ import {
   DiscId,
   HandStyle,
   Particle,
-  PropStyle,
   ReleaseAngle,
-  TerrainStyle,
   ThemeMode,
   Vec3,
 } from './types';
@@ -52,8 +50,6 @@ const btnTheme = document.getElementById('btn-theme')!;
 const btnSound = document.getElementById('btn-sound')!;
 const btnMenu = document.getElementById('btn-menu')!;
 const btnHand = document.getElementById('btn-hand')!;
-const btnTerrainStyle = document.getElementById('btn-terrain-style')!;
-const btnPropStyle = document.getElementById('btn-prop-style')!;
 const btnThrowInfo = document.getElementById('btn-throw-info')!;
 
 const menuModal = document.getElementById('menu-modal')!;
@@ -85,22 +81,6 @@ const THEME_META_COLOR: Record<ThemeMode, string> = {
   sakura: '#1a1629',
   alpine: '#0d1826',
   morning: '#8cc7d8',
-};
-
-const TERRAIN_ORDER: TerrainStyle[] = ['mesh', 'blocks', 'hex', 'contour'];
-const TERRAIN_LABELS: Record<TerrainStyle, string> = {
-  blocks: 'Stepped Blocks',
-  mesh: 'Low-Poly Angled Mesh',
-  hex: 'Hexagonal Terraces',
-  contour: 'Smooth Contours',
-};
-
-const PROP_ORDER: PropStyle[] = ['poly', 'sculpted', 'origami', 'voxel'];
-const PROP_LABELS: Record<PropStyle, string> = {
-  poly: 'Low-Poly 3D',
-  sculpted: 'Sculpted 3D Clusters',
-  origami: 'Origami 3D',
-  voxel: '3D Voxel',
 };
 
 const THROW_DESCRIPTIONS: Record<
@@ -138,13 +118,7 @@ const DISC_GRAB_RADIUS = 52;
 
 const params = new URLSearchParams(window.location.search);
 const urlStyle = params.get('style') as ThemeMode | null;
-const urlTerrain = params.get('terrain') as TerrainStyle | null;
-const urlProps = params.get('props') as PropStyle | null;
 let theme: ThemeMode = urlStyle && THEME_ORDER.includes(urlStyle) ? urlStyle : getTheme();
-let terrainStyle: TerrainStyle =
-  urlTerrain && TERRAIN_ORDER.includes(urlTerrain) ? urlTerrain : 'mesh';
-let propStyle: PropStyle =
-  urlProps && PROP_ORDER.includes(urlProps) ? urlProps : 'poly';
 let popoverTimer: number | null = null;
 let course: Course = generateCourse('daily');
 let lie: Vec3 = { ...course.tee };
@@ -766,24 +740,6 @@ document.getElementById('btn-restart-round')!.addEventListener('click', () => {
   loadCourse(course.mode, course.seed);
 });
 
-btnTerrainStyle.textContent = `Terrain: ${TERRAIN_LABELS[terrainStyle]}`;
-btnTerrainStyle.addEventListener('click', () => {
-  sound.playClick();
-  const nextIdx = (TERRAIN_ORDER.indexOf(terrainStyle) + 1) % TERRAIN_ORDER.length;
-  terrainStyle = TERRAIN_ORDER[nextIdx];
-  btnTerrainStyle.textContent = `Terrain: ${TERRAIN_LABELS[terrainStyle]}`;
-  showToast(`Terrain: ${TERRAIN_LABELS[terrainStyle]}`, 1600);
-});
-
-btnPropStyle.textContent = `Props: ${PROP_LABELS[propStyle]}`;
-btnPropStyle.addEventListener('click', () => {
-  sound.playClick();
-  const nextIdx = (PROP_ORDER.indexOf(propStyle) + 1) % PROP_ORDER.length;
-  propStyle = PROP_ORDER[nextIdx];
-  btnPropStyle.textContent = `Props: ${PROP_LABELS[propStyle]}`;
-  showToast(`Props: ${PROP_LABELS[propStyle]}`, 1600);
-});
-
 document.getElementById('btn-summary-practice')!.addEventListener('click', () => {
   sound.playClick();
   loadCourse('practice', nextPracticeSeed());
@@ -887,8 +843,8 @@ function loop(now: number): void {
     course,
     cam,
     theme,
-    terrainStyle,
-    propStyle,
+    'mesh',
+    'poly',
     timeSec,
     lie,
     activeDisc,
