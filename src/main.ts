@@ -162,6 +162,7 @@ let totalStrokes = 0;
 let strokesSinceLastSink = 0;
 let sunkCount = 0;
 let overviewMode = false;
+let hasActiveLevel = false;
 let hasThrownOnce = false;
 let particles: Particle[] = [];
 let toastTimer: number | null = null;
@@ -241,6 +242,8 @@ function focusOn(x: number, y: number, zoom?: number): void {
 }
 
 function applyLoadedCourse(toastText: string): void {
+  hasActiveLevel = true;
+  levelSelect.close();
   lie = { ...course.tee };
   lastSafeLie = { ...course.tee };
   activeDisc = null;
@@ -255,6 +258,7 @@ function applyLoadedCourse(toastText: string): void {
   btnOverview.classList.remove('active');
   summaryModal.classList.add('hidden');
   menuModal.classList.add('hidden');
+  throwGuideModal.classList.add('hidden');
 
   const z = getPlayZoom();
   cam.x = lie.x;
@@ -556,7 +560,12 @@ function normalizeAngleDelta(delta: number): number {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (!menuModal.classList.contains('hidden') || !summaryModal.classList.contains('hidden')) {
+  if (
+    levelSelect.isOpen() ||
+    !menuModal.classList.contains('hidden') ||
+    !summaryModal.classList.contains('hidden') ||
+    !throwGuideModal.classList.contains('hidden')
+  ) {
     return;
   }
 
@@ -843,34 +852,41 @@ document.getElementById('btn-open-campaign')!.addEventListener('click', () => {
   sound.playClick();
   menuModal.classList.add('hidden');
   levelSelect.refresh(getCampaignBestMap());
-  levelSelect.open(currentLevel?.id);
+  levelSelect.open(currentLevel?.id, hasActiveLevel);
+});
+
+document.getElementById('btn-menu-throw-guide')!.addEventListener('click', () => {
+  sound.playClick();
+  menuModal.classList.add('hidden');
+  throwGuideModal.classList.remove('hidden');
 });
 
 btnMap.addEventListener('click', () => {
   sound.playClick();
   levelSelect.refresh(getCampaignBestMap());
-  levelSelect.open(currentLevel?.id);
+  levelSelect.open(currentLevel?.id, hasActiveLevel);
 });
 
 elCoursePill.addEventListener('click', () => {
   sound.playClick();
   levelSelect.refresh(getCampaignBestMap());
-  levelSelect.open(currentLevel?.id);
+  levelSelect.open(currentLevel?.id, hasActiveLevel);
 });
 
 document.getElementById('btn-summary-map')!.addEventListener('click', () => {
   sound.playClick();
+  hasActiveLevel = false;
   summaryModal.classList.add('hidden');
   levelSelect.refresh(getCampaignBestMap());
-  levelSelect.open(currentLevel?.id);
+  levelSelect.open(currentLevel?.id, false);
 });
 
-document.getElementById('btn-play-daily')!.addEventListener('click', () => {
+document.getElementById('ls-btn-daily')!.addEventListener('click', () => {
   sound.playClick();
   loadCourse('daily');
 });
 
-document.getElementById('btn-play-practice')!.addEventListener('click', () => {
+document.getElementById('ls-btn-practice')!.addEventListener('click', () => {
   sound.playClick();
   loadCourse('practice', nextPracticeSeed());
 });
@@ -985,27 +1001,54 @@ function loop(now: number): void {
     drawWindCompass(windCompassCanvas, course.wind, theme, cam.yaw);
   }
 
-  renderer.updateWindRibbons(course.wind, dt);
+  if (!levelSelect.isOpen()) {
+    renderer.updateWindRibbons(course.wind, dt);
 
-  renderer.render(
-    ctx,
-    window.innerWidth,
-    window.innerHeight,
-    course,
-    cam,
-    theme,
-    'mesh',
-    'poly',
-    timeSec,
-    lie,
-    activeDisc,
-    aim,
-    particles,
-    DISCS[selectedDiscId].color,
-  );
+    renderer.render(
+      ctx,
+      window.innerWidth,
+      window.innerHeight,
+      course,
+      cam,
+      theme,
+      'mesh',
+      'poly',
+      timeSec,
+      lie,
+      activeDisc,
+      aim,
+      particles,
+      DISCS[selectedDiscId].color,
+    );
+  }
 
   requestAnimationFrame(loop);
 }
+
+// Android hardware/gesture back button handler
+(window as unknown as { __handleAndroidBack?: () => boolean }).__handleAndroidBack = () => {
+  if (!throwGuideModal.classList.contains('hidden')) {
+    throwGuideModal.classList.add('hidden');
+    return true;
+  }
+  if (!menuModal.classList.contains('hidden')) {
+    menuModal.classList.add('hidden');
+    return true;
+  }
+  if (!summaryModal.classList.contains('hidden')) {
+    hasActiveLevel = false;
+    summaryModal.classList.add('hidden');
+    levelSelect.refresh(getCampaignBestMap());
+    levelSelect.open(currentLevel?.id, false);
+    return true;
+  }
+  if (!levelSelect.isOpen()) {
+    levelSelect.refresh(getCampaignBestMap());
+    levelSelect.open(currentLevel?.id, hasActiveLevel);
+    return true;
+  }
+  return false;
+};
 
 applyTheme(theme);
 levelSelect.refresh(getCampaignBestMap());
@@ -1016,10 +1059,11 @@ const urlDemo = params.get('demo');
 
 if (urlLevel && LEVEL_BY_ID[urlLevel]) {
   loadCampaignLevel(LEVEL_BY_ID[urlLevel]);
-} else if (LEVEL_BY_ID['park-1']) {
-  loadCampaignLevel(LEVEL_BY_ID['park-1']);
+} else if (params.get('summary') === '1' && LEVEL_BY_ID['park-4']) {
+  loadCampaignLevel(LEVEL_BY_ID['park-4']);
 } else {
-  loadCourse('daily');
+  // Default home flow: open directly to Campaign Level Select until the player picks a level
+  levelSelect.open(undefined, false);
 }
 
 if (params.get('overview') === '1') {
@@ -1046,7 +1090,7 @@ if (params.get('summary') === '1') {
 if (urlMap === '1') {
   if (urlDemo === 'early') {
     levelSelect.refresh({ 'park-1': 5, 'park-2': 7 });
-    levelSelect.open('park-4');
+    levelSelect.open('park-4', false);
     levelSelect.setView(0, -100, 1.0);
   } else if (urlDemo === 'mid') {
     levelSelect.refresh({
@@ -1062,7 +1106,7 @@ if (urlMap === '1') {
       'mountain-2': 11,
       'valley-1': 10,
     });
-    levelSelect.open('island-2');
+    levelSelect.open('island-2', false);
     levelSelect.setView(0, -10, 0.56);
   } else if (urlDemo === 'full') {
     const allCleared: Record<string, number> = {};
@@ -1070,10 +1114,10 @@ if (urlMap === '1') {
       allCleared[l.id] = Math.max(4, l.strokeLimit - 1);
     }
     levelSelect.refresh(allCleared);
-    levelSelect.open('valley-5');
+    levelSelect.open('valley-5', false);
     levelSelect.setView(0, 75, 0.44);
   } else {
-    levelSelect.open(currentLevel?.id);
+    levelSelect.open(currentLevel?.id, false);
   }
 }
 

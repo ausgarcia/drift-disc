@@ -10,7 +10,7 @@ import {
 import { buildWorldMapMesh, renderWorldMapMesh } from './mapBackground';
 
 export interface LevelSelectController {
-  open: (focusLevelId?: string) => void;
+  open: (focusLevelId?: string, canResume?: boolean) => void;
   close: () => void;
   isOpen: () => boolean;
   refresh: (bestMap: Record<string, number>) => void;
@@ -703,6 +703,9 @@ export function createLevelSelect(
         targetPanX = hit.mapX;
         targetPanY = hit.mapY;
         updateCard();
+      } else if (selectedId !== null) {
+        selectedId = null;
+        updateCard();
       }
     }
   };
@@ -729,16 +732,26 @@ export function createLevelSelect(
     onClose();
   });
 
-  function open(focusLevelId?: string): void {
+  function pickDefaultFocus(unlocked: Set<string>, completed: Set<string>): string {
+    for (const lvl of CAMPAIGN_LEVELS) {
+      if (unlocked.has(lvl.id) && !completed.has(lvl.id)) {
+        return lvl.id;
+      }
+    }
+    return 'park-1';
+  }
+
+  function open(focusLevelId?: string, canResume = false): void {
     openState = true;
     overlayEl.classList.remove('hidden');
+    btnClose?.classList.toggle('hidden', !canResume);
     resizeCanvas();
     const completed = new Set(Object.keys(bestMap));
     const unlocked = getUnlockedLevelIds(completed);
     if (focusLevelId && unlocked.has(focusLevelId)) {
       selectedId = focusLevelId;
-    } else if (!selectedId || !unlocked.has(selectedId)) {
-      selectedId = 'park-1';
+    } else {
+      selectedId = pickDefaultFocus(unlocked, completed);
     }
     const focus = LEVEL_BY_ID[selectedId];
     if (focus) {

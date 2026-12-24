@@ -119,31 +119,29 @@
         <div class="disc-bag" id="disc-bag" role="group" aria-label="Disc bag"></div>
       </footer>
 
-      <!-- Course / Menu Modal -->
+      <!-- Course / Pause Menu Modal -->
       <div class="modal-backdrop hidden" id="menu-modal">
         <div class="modal-card">
           <div class="modal-header">
-            <h2>Drift Disc</h2>
+            <h2>Paused</h2>
             <button class="close-btn" id="btn-close-menu" aria-label="Close">&times;</button>
           </div>
           <p class="modal-sub">
-            Sink all 5 baskets in any order. Read the wind, shape your curve with Hyzer/Anhyzer &amp; Backhand/Forehand.
+            Sink every basket within the throw limit. Read the wind and shape your flight with Backhand, Forehand, or Tomahawk.
           </p>
 
           <div class="menu-actions">
-            <button class="primary-btn" id="btn-open-campaign">Campaign World Map</button>
-            <button class="secondary-btn" id="btn-play-daily">Play Daily Island</button>
-            <button class="secondary-btn" id="btn-play-practice">New Practice Island</button>
-            <button class="secondary-btn" id="btn-restart-round">Restart Current Course</button>
+            <button class="primary-btn" id="btn-restart-round">Restart Level</button>
+            <button class="secondary-btn" id="btn-menu-throw-guide">Throw Types Guide</button>
+            <button class="secondary-btn" id="btn-open-campaign">Level Select</button>
           </div>
 
           <div class="guide-box">
-            <h3>Flight &amp; Wind Guide</h3>
+            <h3>Wind &amp; Flight Quick Tips</h3>
             <ul>
-              <li><strong>Backhand (RHBH):</strong> Turns slightly right at high speed, fades left as it slows.</li>
-              <li><strong>Forehand (RHFH):</strong> Mirrors the curve — turns left, fades right.</li>
-              <li><strong>Hyzer / Anhyzer:</strong> Tilt the disc to bend around trees or fight crosswinds.</li>
-              <li><strong>Headwind:</strong> Increases turn &amp; lift. <strong>Tailwind:</strong> Adds distance &amp; earlier fade.</li>
+              <li><strong>Backhand / Forehand:</strong> Mirror curves — bend left or right around trees.</li>
+              <li><strong>Tomahawk:</strong> High vertical lob to clear close trees with minimal skip.</li>
+              <li><strong>Headwind:</strong> Increases turn &amp; lift. <strong>Tailwind:</strong> Adds carry &amp; earlier fade.</li>
             </ul>
           </div>
         </div>
@@ -219,15 +217,19 @@
         </div>
       </div>
 
-      <!-- Campaign Web Level-Select Overlay (Fog of War) -->
-      <div class="level-select-overlay hidden" id="level-select-overlay">
+      <!-- Campaign Web Level-Select Overlay (Home Screen) -->
+      <div class="level-select-overlay" id="level-select-overlay">
         <canvas id="level-select-canvas"></canvas>
         <div class="ls-topbar">
           <div class="ls-brand">
             <span class="ls-brand-title">Drift Disc</span>
-            <span class="ls-brand-sub" id="ls-progress-sub">Drag to explore • Pinch to zoom</span>
+            <span class="ls-brand-sub" id="ls-progress-sub">Campaign Map</span>
           </div>
-          <button class="icon-btn" id="ls-btn-close" title="Back to course" aria-label="Close map">&times;</button>
+          <div class="ls-actions">
+            <button class="ls-pill-btn" id="ls-btn-daily" title="Play today's Daily Island">Daily</button>
+            <button class="ls-pill-btn" id="ls-btn-practice" title="Play a random Practice Island">Practice</button>
+            <button class="icon-btn hidden" id="ls-btn-close" title="Resume current level" aria-label="Resume level">&times;</button>
+          </div>
         </div>
         <div class="ls-level-card hidden" id="level-select-card"></div>
       </div>
