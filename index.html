@@ -190,18 +190,27 @@
       <!-- Round Complete Modal -->
       <div class="modal-backdrop hidden" id="summary-modal">
         <div class="modal-card summary-card">
-          <div class="summary-badge" id="summary-badge">DAILY COMPLETE</div>
-          <h2 class="summary-score" id="summary-score">9 Throws</h2>
-          <p class="summary-sub" id="summary-sub">Best today: 9</p>
+          <div class="summary-badge" id="summary-badge">TWILIGHT PARK • LEVEL 4</div>
+          <h2 class="summary-title" id="summary-title">Duck Pond Cleared!</h2>
+
+          <div class="summary-hero">
+            <div class="summary-score" id="summary-score">7 <span class="summary-score-denom">/ 9 throws</span></div>
+            <div class="summary-meta-row" id="summary-meta-row">
+              <span class="summary-meta-pill" id="summary-best-pill">Best: 7</span>
+              <span class="summary-meta-pill" id="summary-wind-pill">Wind: 3 mph</span>
+            </div>
+          </div>
 
           <div class="summary-baskets" id="summary-baskets"></div>
-          <pre class="share-preview" id="share-preview"></pre>
+          <div class="summary-unlocks hidden" id="summary-unlocks"></div>
 
-          <div class="menu-actions">
+          <div class="summary-actions">
             <button class="primary-btn" id="btn-summary-map">Campaign Map</button>
-            <button class="secondary-btn" id="btn-share-score">Copy Scorecard</button>
-            <button class="secondary-btn" id="btn-summary-practice">Play Practice Island</button>
-            <button class="secondary-btn" id="btn-summary-replay">Replay This Course</button>
+            <div class="summary-actions-row">
+              <button class="secondary-btn" id="btn-summary-replay">Replay</button>
+              <button class="secondary-btn" id="btn-share-score">Share</button>
+            </div>
+            <button class="secondary-btn hidden" id="btn-summary-practice">New Practice Island</button>
           </div>
         </div>
       </div>

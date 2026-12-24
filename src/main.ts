@@ -67,10 +67,13 @@ const elThrowPopoverTitle = document.getElementById('throw-popover-title')!;
 const elThrowPopoverBadge = document.getElementById('throw-popover-badge')!;
 const elThrowPopoverBody = document.getElementById('throw-popover-body')!;
 const elSummaryBadge = document.getElementById('summary-badge')!;
+const elSummaryTitle = document.getElementById('summary-title')!;
 const elSummaryScore = document.getElementById('summary-score')!;
-const elSummarySub = document.getElementById('summary-sub')!;
+const elSummaryBestPill = document.getElementById('summary-best-pill')!;
+const elSummaryWindPill = document.getElementById('summary-wind-pill')!;
 const elSummaryBaskets = document.getElementById('summary-baskets')!;
-const elSharePreview = document.getElementById('share-preview')!;
+const elSummaryUnlocks = document.getElementById('summary-unlocks')!;
+const btnSummaryPractice = document.getElementById('btn-summary-practice')!;
 const levelSelectOverlay = document.getElementById('level-select-overlay')!;
 const levelSelectCanvas = document.getElementById('level-select-canvas') as HTMLCanvasElement;
 const levelSelectCard = document.getElementById('level-select-card')!;
@@ -368,51 +371,65 @@ function buildShareScorecard(): string {
 
 function showRoundComplete(outOfStrokes = false): void {
   const today = getTodayKey();
+  elSummaryBadge.classList.toggle('failed', outOfStrokes);
+  elSummaryWindPill.textContent = `Wind: ${course.wind.mph} mph`;
+  elSummaryUnlocks.classList.add('hidden');
+
   if (course.mode === 'campaign' && currentLevel) {
+    btnSummaryPractice.classList.add('hidden');
     if (outOfStrokes) {
-      elSummaryBadge.textContent = `${ZONES[currentLevel.zone].name.toUpperCase()} • OUT OF THROWS`;
-      elSummaryScore.textContent = `${sunkCount}/${course.baskets.length} Baskets`;
-      elSummarySub.textContent = `Reached ${course.strokeLimit}-throw limit on ${currentLevel.name}`;
+      elSummaryBadge.textContent = `${ZONES[currentLevel.zone].name} • Level ${currentLevel.index}`;
+      elSummaryTitle.textContent = 'Out of Throws';
+      elSummaryScore.innerHTML = `${sunkCount} <span class="summary-score-denom">/ ${course.baskets.length} baskets</span>`;
+      elSummaryBestPill.textContent = `Limit: ${course.strokeLimit} throws`;
     } else {
       const best = recordCampaignScore(currentLevel.id, totalStrokes);
       levelSelect.refresh(getCampaignBestMap());
       const unlockedNames = currentLevel.unlocks
         .map((id) => LEVEL_BY_ID[id]?.name)
         .filter(Boolean);
-      elSummaryBadge.textContent = `${ZONES[currentLevel.zone].name.toUpperCase()} • CLEARED`;
-      elSummaryScore.textContent = `${totalStrokes} / ${course.strokeLimit} Throws`;
-      elSummarySub.textContent =
-        unlockedNames.length > 0
-          ? `Best: ${best} • Unlocked: ${unlockedNames.join(', ')}`
-          : `Best: ${best} throws • ${currentLevel.name} mastered!`;
+      elSummaryBadge.textContent = `${ZONES[currentLevel.zone].name} • Level ${currentLevel.index}`;
+      elSummaryTitle.textContent = `${currentLevel.name} Cleared!`;
+      elSummaryScore.innerHTML = `${totalStrokes} <span class="summary-score-denom">/ ${course.strokeLimit} throws</span>`;
+      elSummaryBestPill.textContent = `Best: ${best} throws`;
+      if (unlockedNames.length > 0) {
+        elSummaryUnlocks.textContent = `Unlocked: ${unlockedNames.join(' • ')}`;
+        elSummaryUnlocks.classList.remove('hidden');
+      }
     }
   } else {
+    btnSummaryPractice.classList.remove('hidden');
     const best =
       course.mode === 'daily'
         ? recordDailyScore(today.key, totalStrokes)
         : undefined;
 
     elSummaryBadge.textContent =
-      course.mode === 'daily' ? `DAILY COMPLETE • ${course.dateLabel}` : 'ISLAND COMPLETE';
-    elSummaryScore.textContent = `${totalStrokes} Throws`;
-    elSummarySub.textContent =
-      best !== undefined
-        ? `Best today: ${best} throws`
-        : `Wind ${course.wind.mph} mph • All ${course.baskets.length} baskets sunk`;
+      course.mode === 'daily' ? `Daily Course • ${course.dateLabel}` : 'Practice Island';
+    elSummaryTitle.textContent = 'Round Complete!';
+    elSummaryScore.innerHTML = `${totalStrokes} <span class="summary-score-denom">throws</span>`;
+    elSummaryBestPill.textContent =
+      best !== undefined ? `Best today: ${best}` : `${course.baskets.length} baskets sunk`;
   }
 
-  const ordered = [...course.baskets].sort((a, b) => a.sinkOrder - b.sinkOrder);
+  const ordered = [...course.baskets].sort((a, b) => (a.sinkOrder || 99) - (b.sinkOrder || 99));
   elSummaryBaskets.innerHTML = '';
   for (const b of ordered) {
-    const chip = document.createElement('div');
-    chip.className = 'summary-chip';
-    chip.style.borderColor = b.color;
-    chip.textContent = b.sunk ? `${b.emoji} ${b.strokesToSink}` : `${b.emoji} —`;
-    elSummaryBaskets.appendChild(chip);
+    const hole = document.createElement('div');
+    hole.className = 'summary-hole';
+    const dot = document.createElement('div');
+    dot.className = 'summary-hole-dot';
+    dot.style.background = b.color;
+    dot.textContent = String(b.id + 1);
+    const strokes = document.createElement('div');
+    strokes.className = 'summary-hole-strokes';
+    strokes.textContent = b.sunk ? `${b.strokesToSink}` : '—';
+    hole.appendChild(dot);
+    hole.appendChild(strokes);
+    elSummaryBaskets.appendChild(hole);
   }
 
   shareText = buildShareScorecard();
-  elSharePreview.textContent = shareText;
   summaryModal.classList.remove('hidden');
 }
 
@@ -1005,6 +1022,19 @@ if (params.get('overview') === '1') {
   cam.y = cam.targetY = course.height * 0.5;
   cam.zoom = cam.targetZoom = ovZ;
   elAimHint.classList.add('hidden');
+}
+
+if (params.get('summary') === '1') {
+  const sampleStrokes = [2, 2, 1, 2, 2];
+  totalStrokes = 0;
+  course.baskets.forEach((b, idx) => {
+    b.sunk = true;
+    b.sinkOrder = idx + 1;
+    b.strokesToSink = sampleStrokes[idx] ?? 2;
+    totalStrokes += b.strokesToSink;
+  });
+  sunkCount = course.baskets.length;
+  showRoundComplete(false);
 }
 
 if (urlMap === '1') {
