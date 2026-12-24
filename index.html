@@ -32,15 +32,22 @@
               <span class="wind-label" id="wind-label">WIND</span>
             </div>
           </div>
-          <div class="stroke-pill">
+          <div class="stroke-pill" id="stroke-pill">
             <span class="stroke-count" id="stroke-count">0</span>
-            <span class="stroke-label">THROWS</span>
+            <span class="stroke-label" id="stroke-label">THROWS</span>
           </div>
         </div>
       </header>
 
       <!-- Floating action buttons (top-left under baskets) -->
       <div class="side-tools">
+        <button class="icon-btn" id="btn-map" title="Campaign World Map" aria-label="Campaign Map">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
+            <line x1="8" y1="2" x2="8" y2="18" />
+            <line x1="16" y1="6" x2="16" y2="22" />
+          </svg>
+        </button>
         <button class="icon-btn" id="btn-overview" title="Toggle island overview" aria-label="Overview">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="7" />
@@ -123,9 +130,10 @@
           </p>
 
           <div class="menu-actions">
-            <button class="primary-btn" id="btn-play-daily">Play Daily Island</button>
+            <button class="primary-btn" id="btn-open-campaign">Campaign World Map</button>
+            <button class="secondary-btn" id="btn-play-daily">Play Daily Island</button>
             <button class="secondary-btn" id="btn-play-practice">New Practice Island</button>
-            <button class="secondary-btn" id="btn-restart-round">Restart Current Island</button>
+            <button class="secondary-btn" id="btn-restart-round">Restart Current Course</button>
           </div>
 
           <div class="guide-box">
@@ -189,11 +197,25 @@
           <pre class="share-preview" id="share-preview"></pre>
 
           <div class="menu-actions">
-            <button class="primary-btn" id="btn-share-score">Copy Scorecard</button>
+            <button class="primary-btn" id="btn-summary-map">Campaign Map</button>
+            <button class="secondary-btn" id="btn-share-score">Copy Scorecard</button>
             <button class="secondary-btn" id="btn-summary-practice">Play Practice Island</button>
-            <button class="secondary-btn" id="btn-summary-replay">Replay This Island</button>
+            <button class="secondary-btn" id="btn-summary-replay">Replay This Course</button>
           </div>
         </div>
+      </div>
+
+      <!-- Campaign Web Level-Select Overlay (Fog of War) -->
+      <div class="level-select-overlay hidden" id="level-select-overlay">
+        <canvas id="level-select-canvas"></canvas>
+        <div class="ls-topbar">
+          <div class="ls-brand">
+            <span class="ls-brand-title">Drift Disc</span>
+            <span class="ls-brand-sub" id="ls-progress-sub">Drag to explore • Pinch to zoom</span>
+          </div>
+          <button class="icon-btn" id="ls-btn-close" title="Back to course" aria-label="Close map">&times;</button>
+        </div>
+        <div class="ls-level-card hidden" id="level-select-card"></div>
       </div>
     </div>
 

@@ -106,7 +106,10 @@ export interface WindState {
 
 export interface Course {
   id: string;
-  mode: 'daily' | 'practice';
+  mode: 'daily' | 'practice' | 'campaign';
+  levelId?: string;
+  zoneName?: string;
+  strokeLimit?: number;
   archetype: string;
   dateLabel: string;
   seed: number;

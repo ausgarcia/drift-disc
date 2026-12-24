@@ -1,21 +1,24 @@
 import { sound } from './audio';
-import { generateCourse, getTerrainHeightAt } from './courseGen';
+import { generateCourse, generateLevelCourse, getTerrainHeightAt } from './courseGen';
 import { DISC_ORDER, DISCS } from './discs';
+import { CAMPAIGN_LEVELS, LEVEL_BY_ID, LevelDef, ZONES } from './levels';
+import { createLevelSelect } from './levelSelect';
 import { createThrownDisc, predictFlightArc, stepDiscPhysics, THROW_RELEASE_HEIGHT } from './physics';
 import {
   AimState,
   Camera,
   drawWindCompass,
   GameRenderer,
-  screenDeltaToWorldDelta,
   screenVecToWorldAngle,
   worldToScreen,
 } from './renderer';
 import { getTodayKey } from './rng';
 import {
+  getCampaignBestMap,
   getDailyBest,
   getTheme,
   nextPracticeSeed,
+  recordCampaignScore,
   recordDailyScore,
   setTheme,
 } from './storage';
@@ -38,12 +41,16 @@ const elCourseMode = document.getElementById('course-mode')!;
 const elCourseDate = document.getElementById('course-date')!;
 const elBasketsRow = document.getElementById('baskets-row')!;
 const elWindSpeed = document.getElementById('wind-speed')!;
+const elStrokePill = document.getElementById('stroke-pill')!;
 const elStrokeCount = document.getElementById('stroke-count')!;
+const elStrokeLabel = document.getElementById('stroke-label')!;
 const elToast = document.getElementById('toast')!;
 const elAimHint = document.getElementById('aim-hint')!;
 const elHandLabel = document.getElementById('hand-label')!;
 const elDiscBag = document.getElementById('disc-bag')!;
 
+const btnMap = document.getElementById('btn-map')!;
+const elCoursePill = document.getElementById('course-pill')!;
 const btnOverview = document.getElementById('btn-overview')!;
 const btnRecenter = document.getElementById('btn-recenter')!;
 const btnTheme = document.getElementById('btn-theme')!;
@@ -64,8 +71,23 @@ const elSummaryScore = document.getElementById('summary-score')!;
 const elSummarySub = document.getElementById('summary-sub')!;
 const elSummaryBaskets = document.getElementById('summary-baskets')!;
 const elSharePreview = document.getElementById('share-preview')!;
+const levelSelectOverlay = document.getElementById('level-select-overlay')!;
+const levelSelectCanvas = document.getElementById('level-select-canvas') as HTMLCanvasElement;
+const levelSelectCard = document.getElementById('level-select-card')!;
 
 const renderer = new GameRenderer();
+const levelSelect = createLevelSelect(
+  levelSelectOverlay,
+  levelSelectCanvas,
+  levelSelectCard,
+  (lvl) => {
+    sound.playClick();
+    loadCampaignLevel(lvl);
+  },
+  () => {
+    sound.playClick();
+  },
+);
 
 const THEME_ORDER: ThemeMode[] = ['dusk', 'autumn', 'sakura', 'alpine', 'morning'];
 const THEME_LABELS: Record<ThemeMode, string> = {
@@ -120,7 +142,8 @@ const params = new URLSearchParams(window.location.search);
 const urlStyle = params.get('style') as ThemeMode | null;
 let theme: ThemeMode = urlStyle && THEME_ORDER.includes(urlStyle) ? urlStyle : getTheme();
 let popoverTimer: number | null = null;
-let course: Course = generateCourse('daily');
+let currentLevel: LevelDef | null = LEVEL_BY_ID['park-1'] ?? null;
+let course: Course = currentLevel ? generateLevelCourse(currentLevel) : generateCourse('daily');
 let lie: Vec3 = { ...course.tee };
 let lastSafeLie: Vec3 = { ...course.tee };
 let activeDisc: ActiveDisc | null = null;
@@ -166,8 +189,6 @@ let dragStartX = 0;
 let dragStartY = 0;
 let rotateLastX = 0;
 let lastPinchDist = 0;
-let lastPinchMidX = 0;
-let lastPinchMidY = 0;
 let lastPinchAngle = 0;
 
 function applyTheme(next: ThemeMode, announce = false): void {
@@ -196,7 +217,8 @@ function showToast(msg: string, duration = 2000): void {
 
 function getOverviewZoom(): number {
   const minDim = Math.min(window.innerWidth, window.innerHeight);
-  return Math.max(0.32, Math.min(0.58, minDim / 1180));
+  const scaleFactor = 34 / Math.max(24, course.width);
+  return Math.max(0.22, Math.min(0.62, (minDim / 1180) * scaleFactor));
 }
 
 function getPlayZoom(): number {
@@ -210,12 +232,7 @@ function focusOn(x: number, y: number, zoom?: number): void {
   if (zoom !== undefined) cam.targetZoom = zoom;
 }
 
-function loadCourse(mode: 'daily' | 'practice', seed?: number): void {
-  if (pendingResetTimer !== null) {
-    window.clearTimeout(pendingResetTimer);
-    pendingResetTimer = null;
-  }
-  course = generateCourse(mode, seed);
+function applyLoadedCourse(toastText: string): void {
   lie = { ...course.tee };
   lastSafeLie = { ...course.tee };
   activeDisc = null;
@@ -242,19 +259,57 @@ function loadCourse(mode: 'daily' | 'practice', seed?: number): void {
   updateHud();
   lastCompassYaw = NaN;
   drawWindCompass(windCompassCanvas, course.wind, theme, cam.yaw);
-  showToast(
+  showToast(toastText, 2400);
+}
+
+function loadCourse(mode: 'daily' | 'practice', seed?: number): void {
+  if (pendingResetTimer !== null) {
+    window.clearTimeout(pendingResetTimer);
+    pendingResetTimer = null;
+  }
+  currentLevel = null;
+  course = generateCourse(mode, seed);
+  applyLoadedCourse(
     mode === 'daily'
       ? `Daily ${course.archetype} • ${course.wind.mph} mph wind`
       : `${course.archetype} • ${course.wind.mph} mph wind`,
-    2200,
   );
 }
 
+function loadCampaignLevel(level: LevelDef): void {
+  if (pendingResetTimer !== null) {
+    window.clearTimeout(pendingResetTimer);
+    pendingResetTimer = null;
+  }
+  currentLevel = level;
+  const zone = ZONES[level.zone];
+  if (theme !== zone.theme) {
+    applyTheme(zone.theme, false);
+  }
+  course = generateLevelCourse(level);
+  const windStr = level.windMph === 0 ? 'Calm' : `${level.windMph} mph wind`;
+  applyLoadedCourse(`${level.name} • Limit ${level.strokeLimit} • ${windStr}`);
+}
+
 function updateHud(): void {
-  elCourseMode.textContent = course.mode === 'daily' ? 'DAILY' : 'PRACTICE';
-  elCourseDate.textContent = course.dateLabel;
-  elWindSpeed.textContent = `${course.wind.mph} mph`;
-  elStrokeCount.textContent = String(totalStrokes);
+  if (course.mode === 'campaign' && currentLevel) {
+    elCourseMode.textContent = ZONES[currentLevel.zone].name.toUpperCase();
+    elCourseDate.textContent = `L${currentLevel.index} · ${currentLevel.name}`;
+  } else {
+    elCourseMode.textContent = course.mode === 'daily' ? 'DAILY' : 'PRACTICE';
+    elCourseDate.textContent = course.dateLabel;
+  }
+  elWindSpeed.textContent = course.wind.mph === 0 ? 'Calm' : `${course.wind.mph} mph`;
+  if (course.strokeLimit !== undefined) {
+    elStrokeCount.textContent = `${totalStrokes}/${course.strokeLimit}`;
+    elStrokeLabel.textContent = 'LIMIT';
+    const remaining = course.strokeLimit - totalStrokes;
+    elStrokePill.classList.toggle('low-strokes', remaining <= 2 && sunkCount < course.baskets.length);
+  } else {
+    elStrokeCount.textContent = String(totalStrokes);
+    elStrokeLabel.textContent = 'THROWS';
+    elStrokePill.classList.remove('low-strokes');
+  }
   elHandLabel.textContent = hand === 'backhand' ? 'Backhand' : 'Forehand';
 
   elBasketsRow.innerHTML = '';
@@ -311,20 +366,40 @@ function buildShareScorecard(): string {
   return `${header}\n${totalStrokes} Throws | Wind ${course.wind.mph} mph\n${routeLine}\n(${strokesLine})`;
 }
 
-function showRoundComplete(): void {
+function showRoundComplete(outOfStrokes = false): void {
   const today = getTodayKey();
-  const best =
-    course.mode === 'daily'
-      ? recordDailyScore(today.key, totalStrokes)
-      : undefined;
+  if (course.mode === 'campaign' && currentLevel) {
+    if (outOfStrokes) {
+      elSummaryBadge.textContent = `${ZONES[currentLevel.zone].name.toUpperCase()} • OUT OF THROWS`;
+      elSummaryScore.textContent = `${sunkCount}/${course.baskets.length} Baskets`;
+      elSummarySub.textContent = `Reached ${course.strokeLimit}-throw limit on ${currentLevel.name}`;
+    } else {
+      const best = recordCampaignScore(currentLevel.id, totalStrokes);
+      levelSelect.refresh(getCampaignBestMap());
+      const unlockedNames = currentLevel.unlocks
+        .map((id) => LEVEL_BY_ID[id]?.name)
+        .filter(Boolean);
+      elSummaryBadge.textContent = `${ZONES[currentLevel.zone].name.toUpperCase()} • CLEARED`;
+      elSummaryScore.textContent = `${totalStrokes} / ${course.strokeLimit} Throws`;
+      elSummarySub.textContent =
+        unlockedNames.length > 0
+          ? `Best: ${best} • Unlocked: ${unlockedNames.join(', ')}`
+          : `Best: ${best} throws • ${currentLevel.name} mastered!`;
+    }
+  } else {
+    const best =
+      course.mode === 'daily'
+        ? recordDailyScore(today.key, totalStrokes)
+        : undefined;
 
-  elSummaryBadge.textContent =
-    course.mode === 'daily' ? `DAILY COMPLETE • ${course.dateLabel}` : 'ISLAND COMPLETE';
-  elSummaryScore.textContent = `${totalStrokes} Throws`;
-  elSummarySub.textContent =
-    best !== undefined
-      ? `Best today: ${best} throws`
-      : `Wind ${course.wind.mph} mph • All 5 baskets sunk`;
+    elSummaryBadge.textContent =
+      course.mode === 'daily' ? `DAILY COMPLETE • ${course.dateLabel}` : 'ISLAND COMPLETE';
+    elSummaryScore.textContent = `${totalStrokes} Throws`;
+    elSummarySub.textContent =
+      best !== undefined
+        ? `Best today: ${best} throws`
+        : `Wind ${course.wind.mph} mph • All ${course.baskets.length} baskets sunk`;
+  }
 
   const ordered = [...course.baskets].sort((a, b) => a.sinkOrder - b.sinkOrder);
   elSummaryBaskets.innerHTML = '';
@@ -332,13 +407,26 @@ function showRoundComplete(): void {
     const chip = document.createElement('div');
     chip.className = 'summary-chip';
     chip.style.borderColor = b.color;
-    chip.textContent = `${b.emoji} ${b.strokesToSink}`;
+    chip.textContent = b.sunk ? `${b.emoji} ${b.strokesToSink}` : `${b.emoji} —`;
     elSummaryBaskets.appendChild(chip);
   }
 
   shareText = buildShareScorecard();
   elSharePreview.textContent = shareText;
   summaryModal.classList.remove('hidden');
+}
+
+function checkStrokeLimitExceeded(): boolean {
+  if (
+    course.mode === 'campaign' &&
+    course.strokeLimit !== undefined &&
+    totalStrokes >= course.strokeLimit &&
+    sunkCount < course.baskets.length
+  ) {
+    showRoundComplete(true);
+    return true;
+  }
+  return false;
 }
 
 function handleBasketSink(basketId: number): void {
@@ -391,8 +479,8 @@ function handleBasketSink(basketId: number): void {
     pendingResetTimer = null;
     activeDisc = null;
     if (sunkCount >= course.baskets.length) {
-      showRoundComplete();
-    } else {
+      showRoundComplete(false);
+    } else if (!checkStrokeLimitExceeded()) {
       focusOn(lie.x, lie.y, getPlayZoom());
     }
   }, 900);
@@ -410,7 +498,9 @@ function handleWaterSplash(): void {
     pendingResetTimer = null;
     activeDisc = null;
     lie = { ...lastSafeLie };
-    focusOn(lie.x, lie.y, getPlayZoom());
+    if (!checkStrokeLimitExceeded()) {
+      focusOn(lie.x, lie.y, getPlayZoom());
+    }
   }, 850);
 }
 
@@ -419,6 +509,8 @@ function handleCameToRest(pos: Vec3): void {
   lie = { x: pos.x, y: pos.y, z: gz };
   lastSafeLie = { ...lie };
   activeDisc = null;
+
+  if (checkStrokeLimitExceeded()) return;
 
   const nearBasket = course.baskets.some(
     (b) => !b.sunk && Math.hypot(b.x - lie.x, b.y - lie.y) < 3.4,
@@ -455,8 +547,6 @@ canvas.addEventListener('pointerdown', (e) => {
     aim.previewPoints = [];
     const pts = [...activePointers.values()];
     lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    lastPinchMidX = (pts[0].x + pts[1].x) * 0.5;
-    lastPinchMidY = (pts[0].y + pts[1].y) * 0.5;
     lastPinchAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
     return;
   }
@@ -500,13 +590,11 @@ canvas.addEventListener('pointermove', (e) => {
   if (activePointers.size === 2) {
     const pts = [...activePointers.values()];
     const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    const midX = (pts[0].x + pts[1].x) * 0.5;
-    const midY = (pts[0].y + pts[1].y) * 0.5;
     const ang = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
 
     if (lastPinchDist > 10) {
       const scale = dist / lastPinchDist;
-      cam.targetZoom = Math.max(0.3, Math.min(1.65, cam.targetZoom * scale));
+      cam.targetZoom = Math.max(0.22, Math.min(1.65, cam.targetZoom * scale));
     }
 
     const dAng = normalizeAngleDelta(ang - lastPinchAngle);
@@ -514,15 +602,12 @@ canvas.addEventListener('pointermove', (e) => {
       cam.targetYaw += dAng;
     }
 
-    const dx = midX - lastPinchMidX;
-    const dy = midY - lastPinchMidY;
-    const worldDelta = screenDeltaToWorldDelta(dx, dy, cam);
-    cam.targetX -= worldDelta.x;
-    cam.targetY -= worldDelta.y;
+    // Keep zoom locked on the current disc location (no two-finger panning)
+    const lockPos = activeDisc?.inFlight ? activeDisc.pos : lie;
+    cam.targetX = lockPos.x;
+    cam.targetY = lockPos.y;
 
     lastPinchDist = dist;
-    lastPinchMidX = midX;
-    lastPinchMidY = midY;
     lastPinchAngle = ang;
     return;
   }
@@ -608,7 +693,10 @@ canvas.addEventListener(
   (e) => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 0.9 : 1.1;
-    cam.targetZoom = Math.max(0.3, Math.min(1.65, cam.targetZoom * factor));
+    cam.targetZoom = Math.max(0.22, Math.min(1.65, cam.targetZoom * factor));
+    const lockPos = activeDisc?.inFlight ? activeDisc.pos : lie;
+    cam.targetX = lockPos.x;
+    cam.targetY = lockPos.y;
   },
   { passive: false },
 );
@@ -691,7 +779,8 @@ btnOverview.addEventListener('click', () => {
   overviewMode = !overviewMode;
   btnOverview.classList.toggle('active', overviewMode);
   if (overviewMode) {
-    focusOn(course.width * 0.5, course.height * 0.5, getOverviewZoom());
+    // Keep zoom centered on the current disc location
+    focusOn(lie.x, lie.y, getOverviewZoom());
   } else {
     focusOn(lie.x, lie.y, getPlayZoom());
   }
@@ -727,6 +816,32 @@ document.getElementById('btn-close-menu')!.addEventListener('click', () => {
   menuModal.classList.add('hidden');
 });
 
+document.getElementById('btn-open-campaign')!.addEventListener('click', () => {
+  sound.playClick();
+  menuModal.classList.add('hidden');
+  levelSelect.refresh(getCampaignBestMap());
+  levelSelect.open(currentLevel?.id);
+});
+
+btnMap.addEventListener('click', () => {
+  sound.playClick();
+  levelSelect.refresh(getCampaignBestMap());
+  levelSelect.open(currentLevel?.id);
+});
+
+elCoursePill.addEventListener('click', () => {
+  sound.playClick();
+  levelSelect.refresh(getCampaignBestMap());
+  levelSelect.open(currentLevel?.id);
+});
+
+document.getElementById('btn-summary-map')!.addEventListener('click', () => {
+  sound.playClick();
+  summaryModal.classList.add('hidden');
+  levelSelect.refresh(getCampaignBestMap());
+  levelSelect.open(currentLevel?.id);
+});
+
 document.getElementById('btn-play-daily')!.addEventListener('click', () => {
   sound.playClick();
   loadCourse('daily');
@@ -739,7 +854,11 @@ document.getElementById('btn-play-practice')!.addEventListener('click', () => {
 
 document.getElementById('btn-restart-round')!.addEventListener('click', () => {
   sound.playClick();
-  loadCourse(course.mode, course.seed);
+  if (course.mode === 'campaign' && currentLevel) {
+    loadCampaignLevel(currentLevel);
+  } else {
+    loadCourse(course.mode === 'daily' ? 'daily' : 'practice', course.seed);
+  }
 });
 
 document.getElementById('btn-summary-practice')!.addEventListener('click', () => {
@@ -749,7 +868,11 @@ document.getElementById('btn-summary-practice')!.addEventListener('click', () =>
 
 document.getElementById('btn-summary-replay')!.addEventListener('click', () => {
   sound.playClick();
-  loadCourse(course.mode, course.seed);
+  if (course.mode === 'campaign' && currentLevel) {
+    loadCampaignLevel(currentLevel);
+  } else {
+    loadCourse(course.mode === 'daily' ? 'daily' : 'practice', course.seed);
+  }
 });
 
 document.getElementById('btn-share-score')!.addEventListener('click', async () => {
@@ -862,10 +985,54 @@ function loop(now: number): void {
 }
 
 applyTheme(theme);
-loadCourse('daily');
-if (hasThrownOnce) elAimHint.classList.add('hidden');
-const bestToday = getDailyBest(getTodayKey().key);
-if (bestToday !== undefined) {
-  elCourseDate.textContent = `${course.dateLabel} • Best ${bestToday}`;
+levelSelect.refresh(getCampaignBestMap());
+
+const urlLevel = params.get('level');
+const urlMap = params.get('map');
+const urlDemo = params.get('demo');
+
+if (urlLevel && LEVEL_BY_ID[urlLevel]) {
+  loadCampaignLevel(LEVEL_BY_ID[urlLevel]);
+} else if (LEVEL_BY_ID['park-1']) {
+  loadCampaignLevel(LEVEL_BY_ID['park-1']);
+} else {
+  loadCourse('daily');
 }
+
+if (urlMap === '1') {
+  if (urlDemo === 'early') {
+    levelSelect.refresh({ 'park-1': 5, 'park-2': 7 });
+    levelSelect.open('park-4');
+    levelSelect.setView(0, -100, 1.0);
+  } else if (urlDemo === 'mid') {
+    levelSelect.refresh({
+      'park-1': 5,
+      'park-2': 7,
+      'park-3': 8,
+      'park-4': 8,
+      'park-5': 9,
+      'park-6': 10,
+      'island-1': 9,
+      'island-2': 11,
+      'mountain-1': 9,
+      'mountain-2': 11,
+      'valley-1': 10,
+    });
+    levelSelect.open('island-2');
+    levelSelect.setView(0, -10, 0.56);
+  } else if (urlDemo === 'full') {
+    const allCleared: Record<string, number> = {};
+    for (const l of CAMPAIGN_LEVELS) {
+      allCleared[l.id] = Math.max(4, l.strokeLimit - 1);
+    }
+    levelSelect.refresh(allCleared);
+    levelSelect.open('valley-5');
+    levelSelect.setView(0, 75, 0.44);
+  } else {
+    levelSelect.open(currentLevel?.id);
+  }
+}
+
+if (hasThrownOnce) elAimHint.classList.add('hidden');
+void getDailyBest;
 requestAnimationFrame(loop);

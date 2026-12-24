@@ -356,7 +356,8 @@ export function stepDiscPhysics(
     const groundZ = surf.z;
 
     if (d.pos.z <= groundZ) {
-      if ((cell.type === 'water' || cell.elevation === 0) && groundZ <= 0.06) {
+      // Only open water (not dry sand or sloped sandy beach facets) counts as a water hazard
+      if (cell.type === 'water' && groundZ <= 0.015) {
         d.pos.z = 0;
         d.inFlight = false;
         d.hitWater = true;

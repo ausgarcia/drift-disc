@@ -1,5 +1,6 @@
 import { PRNG, getTodayKey } from './rng';
 import { Basket, Course, RockProp, TerrainCell, TileType, TreeProp, Vec3, WindState } from './types';
+import { LevelDef, ZONES } from './levels';
 
 export const ELEVATION_STEP = 0.55;
 
@@ -535,5 +536,377 @@ export function generateCourse(mode: 'daily' | 'practice', customSeed?: number):
     rocks,
     wind,
     par: 10,
+  };
+}
+
+export function generateLevelCourse(level: LevelDef): Course {
+  const seed = level.seed;
+  const rng = new PRNG(seed);
+  const width = level.gridSize;
+  const height = level.gridSize;
+  const cx = width / 2;
+  const cy = height / 2;
+
+  const cells: TerrainCell[][] = [];
+  const ponds: Array<{ x: number; y: number; r: number; depth: number }> = [];
+  const lobes: Array<{ x: number; y: number; r: number; boost?: number }> = [];
+
+  if (level.layout.startsWith('park-')) {
+    const parkR = width * 0.44;
+    lobes.push({ x: cx, y: cy, r: parkR });
+    if (level.layout === 'park-pond') {
+      const a = rng.range(0, Math.PI * 2);
+      ponds.push({ x: cx + Math.cos(a) * 3.5, y: cy + Math.sin(a) * 3.5, r: 4.1, depth: 1.4 });
+    } else if (level.layout === 'park-twin-pond') {
+      const a = rng.range(0, Math.PI);
+      ponds.push({ x: cx + Math.cos(a) * 5.2, y: cy + Math.sin(a) * 5.2, r: 3.8, depth: 1.4 });
+      ponds.push({ x: cx - Math.cos(a) * 5.2, y: cy - Math.sin(a) * 5.2, r: 3.6, depth: 1.4 });
+    }
+  } else if (level.layout === 'archipelago') {
+    const baseAng = rng.range(0, Math.PI * 2);
+    lobes.push({ x: cx + rng.range(-1.5, 1.5), y: cy + rng.range(-1.5, 1.5), r: rng.range(5.0, 5.8) });
+    for (let i = 0; i < 4; i++) {
+      const a = baseAng + (i / 4) * Math.PI * 2 + rng.range(-0.25, 0.25);
+      const dist = width * rng.range(0.25, 0.32);
+      lobes.push({ x: cx + Math.cos(a) * dist, y: cy + Math.sin(a) * dist, r: rng.range(5.0, 6.4) });
+    }
+  } else if (level.layout === 'atoll') {
+    const gapAngle = rng.range(0, Math.PI * 2);
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5;
+      const a = gapAngle + 0.5 + t * (Math.PI * 2 - 1.0);
+      const dist = width * rng.range(0.25, 0.3);
+      lobes.push({ x: cx + Math.cos(a) * dist, y: cy + Math.sin(a) * dist, r: rng.range(5.6, 7.0) });
+    }
+    ponds.push({ x: cx, y: cy, r: width * 0.19, depth: 1.25 });
+  } else if (level.layout === 'twin') {
+    const axisAng = rng.range(0, Math.PI);
+    const dx = Math.cos(axisAng);
+    const dy = Math.sin(axisAng);
+    const px = -dy;
+    const py = dx;
+    const sep = width * 0.23;
+    lobes.push({ x: cx - dx * sep + px * 1.4, y: cy - dy * sep + py * 1.4, r: 7.2 });
+    lobes.push({ x: cx - dx * (sep * 0.78) - px * 3.0, y: cy - dy * (sep * 0.78) - py * 3.0, r: 5.8 });
+    lobes.push({ x: cx + dx * sep - px * 1.4, y: cy + dy * sep - py * 1.4, r: 7.2 });
+    lobes.push({ x: cx + dx * (sep * 0.78) + px * 3.0, y: cy + dy * (sep * 0.78) + py * 3.0, r: 5.8 });
+    lobes.push({ x: cx, y: cy, r: 3.6 });
+  } else if (level.layout === 'mountain-ridge' || level.layout === 'mountain-peaks') {
+    lobes.push({ x: cx, y: cy, r: width * 0.44 });
+    const peakCount = level.layout === 'mountain-peaks' ? 4 : 3;
+    const baseAng = rng.range(0, Math.PI * 2);
+    for (let i = 0; i < peakCount; i++) {
+      const a = baseAng + (i / peakCount) * Math.PI * 2 + rng.range(-0.3, 0.3);
+      const dist = width * rng.range(0.16, 0.25);
+      lobes.push({
+        x: cx + Math.cos(a) * dist,
+        y: cy + Math.sin(a) * dist,
+        r: width * 0.22,
+        boost: 0.48,
+      });
+    }
+  } else {
+    // valley-wide: huge sweeping valley with gentle outer canyon rims and a winding creek
+    lobes.push({ x: cx, y: cy, r: width * 0.46 });
+    const creekAng = rng.range(0, Math.PI);
+    const cdx = Math.cos(creekAng);
+    const cdy = Math.sin(creekAng);
+    const cpx = -cdy;
+    const cpy = cdx;
+    for (let i = -2; i <= 2; i++) {
+      const along = i * (width * 0.085);
+      const bend = Math.sin(i * 0.9) * 3.4;
+      ponds.push({
+        x: cx + cdx * along + cpx * bend,
+        y: cy + cdy * along + cpy * bend,
+        r: 2.35,
+        depth: 1.15,
+      });
+    }
+  }
+
+  const cliffAngle = rng.range(0, Math.PI * 2);
+  const cliffDx = Math.cos(cliffAngle);
+  const cliffDy = Math.sin(cliffAngle);
+
+  for (let y = 0; y < height; y++) {
+    const row: TerrainCell[] = [];
+    for (let x = 0; x < width; x++) {
+      let influence = 0;
+      for (const l of lobes) {
+        const d = Math.hypot(x + 0.5 - l.x, y + 0.5 - l.y);
+        const raw = Math.max(0, 1 - d / l.r);
+        const val = raw + (l.boost ?? 0) * raw;
+        influence = Math.max(influence, val);
+      }
+
+      const n = fbm(x, y, seed);
+      let hVal = influence * 0.9 + (n - 0.35) * 0.42;
+
+      if (
+        level.layout === 'park-open' ||
+        level.layout === 'park-pond' ||
+        level.layout === 'park-twin-pond' ||
+        level.layout === 'park-meadow'
+      ) {
+        hVal = Math.min(hVal, 0.52);
+      } else if (level.layout === 'park-cliff') {
+        const proj = (x + 0.5 - cx) * cliffDx + (y + 0.5 - cy) * cliffDy;
+        if (proj > 2.2) {
+          hVal += Math.min(0.46, (proj - 2.2) * 0.09);
+        }
+      } else if (level.layout === 'mountain-ridge' || level.layout === 'mountain-peaks') {
+        hVal += (n - 0.4) * 0.38;
+      } else if (level.layout === 'valley-wide') {
+        const distFromCenter = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / (width * 0.46);
+        if (distFromCenter < 0.72) {
+          hVal = 0.28 + n * 0.24;
+        } else {
+          hVal = 0.42 + (distFromCenter - 0.72) * 1.15 + n * 0.22;
+        }
+      }
+
+      for (const p of ponds) {
+        const pd = Math.hypot(x + 0.5 - p.x, y + 0.5 - p.y);
+        if (pd < p.r) {
+          hVal -= (1 - pd / p.r) * p.depth;
+        }
+      }
+
+      const edgeDist = Math.min(x, y, width - 1 - x, height - 1 - y);
+      if (edgeDist < 2) {
+        hVal = -1;
+      } else if (edgeDist === 2) {
+        hVal -= 0.25;
+      }
+
+      let elevation = 0;
+      let type: TileType = 'water';
+      if (hVal > 0.17) {
+        if (hVal < 0.34) elevation = 1;
+        else if (hVal < 0.54) elevation = 2;
+        else if (hVal < 0.74) elevation = 3;
+        else if (hVal < 0.96) elevation = 4;
+        else elevation = 5;
+
+        type = n > 0.56 ? 'rough' : 'fairway';
+      }
+      row.push({ type, elevation });
+    }
+    cells.push(row);
+  }
+
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2; x < width - 2; x++) {
+      let landN = 0;
+      if (cells[y - 1][x].elevation > 0) landN++;
+      if (cells[y + 1][x].elevation > 0) landN++;
+      if (cells[y][x - 1].elevation > 0) landN++;
+      if (cells[y][x + 1].elevation > 0) landN++;
+      if (cells[y][x].elevation === 0 && landN === 4) {
+        cells[y][x] = { type: 'fairway', elevation: 1 };
+      } else if (cells[y][x].elevation > 0 && landN === 0) {
+        cells[y][x] = { type: 'water', elevation: 0 };
+      }
+    }
+  }
+
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2; x < width - 2; x++) {
+      if (cells[y][x].elevation === 1) {
+        const nearWater =
+          cells[y - 1][x].elevation === 0 ||
+          cells[y + 1][x].elevation === 0 ||
+          cells[y][x - 1].elevation === 0 ||
+          cells[y][x + 1].elevation === 0;
+        if (nearWater && fbm(x + 31, y + 17, seed) > 0.45) {
+          cells[y][x].type = 'sand';
+        }
+      }
+    }
+  }
+
+  const candidateTiles: Array<{ x: number; y: number; elev: number }> = [];
+  for (let y = 3; y < height - 3; y++) {
+    for (let x = 3; x < width - 3; x++) {
+      const c = cells[y][x];
+      if (c.elevation >= 1 && c.type !== 'sand') {
+        let landNeighbors = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (cells[y + dy][x + dx].elevation >= 1) landNeighbors++;
+          }
+        }
+        if (landNeighbors >= 7) {
+          candidateTiles.push({ x, y, elev: c.elevation });
+        }
+      }
+    }
+  }
+
+  const vertexHeights = buildVertexHeights(cells, width, height);
+
+  let teeTile = candidateTiles[0] ?? { x: Math.floor(cx), y: Math.floor(cy), elev: 1 };
+  let bestTeeScore = -Infinity;
+  for (const t of candidateTiles) {
+    const d = Math.hypot(t.x - cx, t.y - cy);
+    const targetDist = level.layout === 'valley-wide' ? width * 0.28 : width * 0.16;
+    const score = -Math.abs(d - targetDist) * 0.8 + rng.range(-1.4, 1.4);
+    if (score > bestTeeScore) {
+      bestTeeScore = score;
+      teeTile = t;
+    }
+  }
+  cells[teeTile.y][teeTile.x].type = 'tee';
+  const teeWx = teeTile.x + 0.5;
+  const teeWy = teeTile.y + 0.5;
+  const tee: Vec3 = {
+    x: teeWx,
+    y: teeWy,
+    z: sampleMeshSurface(vertexHeights, width, height, teeWx, teeWy).z,
+  };
+
+  const baskets: Basket[] = [];
+  const shuffled = [...candidateTiles].sort(() => rng.next() - 0.5);
+  const minSpacing = level.minBasketSpacing;
+  const minDistFromTee = level.minDistFromTee;
+
+  for (let bIdx = 0; bIdx < level.basketCount; bIdx++) {
+    let chosen: { x: number; y: number; elev: number } | null = null;
+    for (let attempt = 0; attempt < 5 && !chosen; attempt++) {
+      const spacing = Math.max(4.5, minSpacing - attempt * 1.4);
+      const teeMin = Math.max(4.0, minDistFromTee - attempt * 1.1);
+      for (const t of shuffled) {
+        const dTee = Math.hypot(t.x + 0.5 - tee.x, t.y + 0.5 - tee.y);
+        if (dTee < teeMin) continue;
+        if (baskets.some((b) => Math.hypot(t.x + 0.5 - b.x, t.y + 0.5 - b.y) < spacing)) continue;
+        chosen = t;
+        break;
+      }
+    }
+    if (!chosen) {
+      chosen = shuffled[bIdx % Math.max(1, shuffled.length)] ?? teeTile;
+    }
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = chosen.x + dx;
+        const ny = chosen.y + dy;
+        if (cells[ny]?.[nx] && cells[ny][nx].elevation >= 1 && cells[ny][nx].type !== 'tee') {
+          cells[ny][nx].type = 'fairway';
+        }
+      }
+    }
+    const meta = BASKET_PALETTE[bIdx % BASKET_PALETTE.length];
+    const bWx = chosen.x + 0.5;
+    const bWy = chosen.y + 0.5;
+    baskets.push({
+      id: bIdx,
+      name: meta.name,
+      color: meta.color,
+      emoji: meta.emoji,
+      x: bWx,
+      y: bWy,
+      z: sampleMeshSurface(vertexHeights, width, height, bWx, bWy).z,
+      sunk: false,
+      strokesToSink: 0,
+      sinkOrder: 0,
+      chainSwing: 0,
+      chainSwingVel: 0,
+      vanishProgress: 0,
+    });
+  }
+
+  const isClearOfKeyPoints = (wx: number, wy: number, minDist: number): boolean => {
+    if (Math.hypot(wx - tee.x, wy - tee.y) < minDist + 0.6) return false;
+    for (const b of baskets) {
+      if (Math.hypot(wx - b.x, wy - b.y) < minDist) return false;
+    }
+    return true;
+  };
+
+  const trees: TreeProp[] = [];
+  for (let y = 2; y < height - 2; y++) {
+    for (let x = 2; x < width - 2; x++) {
+      const c = cells[y][x];
+      if (c.elevation === 0 || c.type === 'tee' || c.type === 'sand') continue;
+      const baseChance = c.type === 'rough' ? 0.24 : 0.055;
+      if (rng.next() > baseChance * level.treeDensity) continue;
+      const wx = x + rng.range(0.22, 0.78);
+      const wy = y + rng.range(0.22, 0.78);
+      if (!isClearOfKeyPoints(wx, wy, 2.2)) continue;
+      if (trees.some((tr) => Math.hypot(tr.x - wx, tr.y - wy) < 0.95)) continue;
+
+      const roll = rng.next();
+      const kind: TreeProp['kind'] =
+        level.zone === 'mountains'
+          ? roll < 0.78
+            ? 'pine'
+            : 'bush'
+          : roll < 0.56
+            ? 'pine'
+            : roll < 0.86
+              ? 'birch'
+              : 'bush';
+      trees.push({
+        x: wx,
+        y: wy,
+        z: sampleMeshSurface(vertexHeights, width, height, wx, wy).z,
+        kind,
+        height: kind === 'pine' ? rng.range(1.65, 2.35) : kind === 'birch' ? rng.range(1.4, 1.95) : rng.range(0.55, 0.8),
+        canopyRadius: kind === 'pine' ? rng.range(0.48, 0.68) : kind === 'birch' ? rng.range(0.52, 0.72) : rng.range(0.36, 0.48),
+        trunkRadius: kind === 'bush' ? 0.08 : 0.14,
+        swayPhase: rng.range(0, Math.PI * 2),
+        tint: rng.range(-1, 1),
+      });
+    }
+  }
+
+  const rocks: RockProp[] = [];
+  for (let i = 0; i < level.rockCount; i++) {
+    if (candidateTiles.length === 0) break;
+    const t = rng.pick(candidateTiles);
+    const wx = t.x + rng.range(0.25, 0.75);
+    const wy = t.y + rng.range(0.25, 0.75);
+    if (!isClearOfKeyPoints(wx, wy, 1.6)) continue;
+    if (trees.some((tr) => Math.hypot(tr.x - wx, tr.y - wy) < 0.85)) continue;
+    if (rocks.some((rk) => Math.hypot(rk.x - wx, rk.y - wy) < 1.1)) continue;
+    rocks.push({
+      x: wx,
+      y: wy,
+      z: sampleMeshSurface(vertexHeights, width, height, wx, wy).z,
+      radius: level.zone === 'mountains' ? rng.range(0.26, 0.44) : rng.range(0.22, 0.34),
+      height: level.zone === 'mountains' ? rng.range(0.26, 0.46) : rng.range(0.2, 0.32),
+    });
+  }
+
+  const mph = level.windMph;
+  const angle = rng.range(0, Math.PI * 2);
+  const worldSpeed = mph * 0.24;
+  const wind: WindState = {
+    vx: Math.cos(angle) * worldSpeed,
+    vy: Math.sin(angle) * worldSpeed,
+    mph,
+    angle,
+  };
+
+  return {
+    id: `campaign-${level.id}`,
+    mode: 'campaign',
+    levelId: level.id,
+    zoneName: ZONES[level.zone].name,
+    strokeLimit: level.strokeLimit,
+    archetype: level.name,
+    dateLabel: `${ZONES[level.zone].name} ${level.index}`,
+    seed,
+    width,
+    height,
+    cells,
+    vertexHeights,
+    tee,
+    baskets,
+    trees,
+    rocks,
+    wind,
+    par: level.strokeLimit,
   };
 }

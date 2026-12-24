@@ -734,3 +734,161 @@ body,
   line-height: 1.38;
   color: var(--text-muted);
 }
+
+/* Stroke limit warning */
+.stroke-pill.low-strokes {
+  border-color: rgba(255, 107, 107, 0.72);
+  box-shadow: 0 0 14px rgba(255, 107, 107, 0.28);
+}
+
+.stroke-pill.low-strokes .stroke-count {
+  color: #ff7e7e;
+}
+
+/* Campaign Web Level-Select Overlay */
+.level-select-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: #070d16;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.level-select-overlay.hidden {
+  display: none;
+}
+
+#level-select-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+#level-select-canvas:active {
+  cursor: grabbing;
+}
+
+.ls-topbar {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ls-topbar > * {
+  pointer-events: auto;
+}
+
+.ls-brand {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: rgba(11, 19, 31, 0.82);
+  border: 1px solid rgba(190, 218, 246, 0.16);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.ls-brand-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #f0f6ff;
+}
+
+.ls-brand-sub {
+  font-size: 11px;
+  color: rgba(185, 206, 228, 0.78);
+}
+
+.ls-level-card {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: calc(100% - 28px);
+  max-width: 390px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: rgba(13, 22, 36, 0.92);
+  border: 1px solid rgba(190, 218, 246, 0.2);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  z-index: 3;
+}
+
+.ls-level-card.hidden {
+  display: none;
+}
+
+.ls-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ls-zone-eyebrow {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.ls-level-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: #f4f8ff;
+}
+
+.ls-gateway-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+.ls-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.ls-stat-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d7e6f6;
+}
+
+.ls-stat-cleared {
+  background: rgba(76, 211, 165, 0.2);
+  color: #79e8c3;
+}
+
+.ls-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ls-play-btn {
+  width: 100%;
+  font-weight: 800;
+}

@@ -5,6 +5,7 @@ interface StoredState {
   muted: boolean;
   dailyBest: Record<string, number>;
   practiceCount: number;
+  campaignBest: Record<string, number>;
 }
 
 const STORAGE_KEY = 'drift_disc_v1';
@@ -14,6 +15,7 @@ const DEFAULT_STATE: StoredState = {
   muted: false,
   dailyBest: {},
   practiceCount: 0,
+  campaignBest: {},
 };
 
 const VALID_THEMES: ReadonlyArray<ThemeMode> = ['dusk', 'autumn', 'sakura', 'alpine', 'morning'];
@@ -28,6 +30,7 @@ function load(): StoredState {
       muted: Boolean(parsed.muted),
       dailyBest: parsed.dailyBest ?? {},
       practiceCount: parsed.practiceCount ?? 0,
+      campaignBest: parsed.campaignBest ?? {},
     };
   } catch {
     return { ...DEFAULT_STATE };
@@ -80,4 +83,23 @@ export function nextPracticeSeed(): number {
   s.practiceCount += 1;
   save(s);
   return ((Date.now() ^ (s.practiceCount * 2654435761)) >>> 0) || 4242;
+}
+
+export function getCampaignBestMap(): Record<string, number> {
+  return { ...load().campaignBest };
+}
+
+export function recordCampaignScore(levelId: string, strokes: number): number {
+  const s = load();
+  const prev = s.campaignBest[levelId];
+  const best = prev === undefined ? strokes : Math.min(prev, strokes);
+  s.campaignBest[levelId] = best;
+  save(s);
+  return best;
+}
+
+export function setCampaignBestMap(map: Record<string, number>): void {
+  const s = load();
+  s.campaignBest = { ...map };
+  save(s);
 }
