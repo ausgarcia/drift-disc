@@ -232,6 +232,137 @@ export function createLevelSelect(
     ctx.restore();
   }
 
+  const mapStyleParam = new URLSearchParams(window.location.search).get('mapStyle') || 'coastal';
+  interface MapTheme {
+    bg: string;
+    wash: string;
+    fogInner: [number, number, number];
+    fogMid: [number, number, number];
+    showStars: boolean;
+    trailUnderlay: string;
+    trailCleared: string;
+    trailUnlocked: string;
+    trailPeek: string;
+    peekFill: string;
+    peekStroke: string;
+    peekText: string;
+    nodeUnlockedFill: string;
+    nodeUnlockedText: string;
+    nodeClearedRing: string;
+    labelText: string;
+    labelShadow: string;
+    bannerBg: string;
+    bannerTextMode: 'zone' | 'dark';
+  }
+  const MAP_THEMES: Record<string, MapTheme> = {
+    default: {
+      bg: '#08111d',
+      wash: 'rgba(7, 13, 22, 0.24)',
+      fogInner: [9, 16, 27],
+      fogMid: [12, 22, 36],
+      showStars: true,
+      trailUnderlay: 'rgba(10, 16, 26, 0.55)',
+      trailCleared: 'rgba(235, 228, 212, 0.85)',
+      trailUnlocked: 'rgba(202, 212, 222, 0.52)',
+      trailPeek: 'rgba(182, 194, 208, 0.34)',
+      peekFill: 'rgba(20, 30, 44, 0.82)',
+      peekStroke: 'rgba(164, 178, 194, 0.42)',
+      peekText: 'rgba(186, 198, 212, 0.62)',
+      nodeUnlockedFill: '#1b2838',
+      nodeUnlockedText: '#edf2f7',
+      nodeClearedRing: 'rgba(245, 240, 228, 0.78)',
+      labelText: 'rgba(228, 232, 238, 0.88)',
+      labelShadow: 'rgba(7, 13, 22, 0.75)',
+      bannerBg: 'rgba(10, 18, 29, 0.82)',
+      bannerTextMode: 'zone',
+    },
+    cartography: {
+      bg: '#e5dac4',
+      wash: 'rgba(238, 228, 208, 0.34)',
+      fogInner: [232, 222, 202],
+      fogMid: [224, 213, 191],
+      showStars: false,
+      trailUnderlay: 'rgba(246, 240, 228, 0.65)',
+      trailCleared: 'rgba(66, 54, 42, 0.88)',
+      trailUnlocked: 'rgba(92, 78, 62, 0.62)',
+      trailPeek: 'rgba(108, 94, 78, 0.42)',
+      peekFill: 'rgba(236, 228, 212, 0.88)',
+      peekStroke: 'rgba(96, 82, 66, 0.5)',
+      peekText: 'rgba(84, 70, 56, 0.75)',
+      nodeUnlockedFill: '#f7f1e3',
+      nodeUnlockedText: '#2c241d',
+      nodeClearedRing: '#2f2720',
+      labelText: '#2a221b',
+      labelShadow: 'rgba(248, 242, 230, 0.88)',
+      bannerBg: 'rgba(248, 243, 232, 0.92)',
+      bannerTextMode: 'dark',
+    },
+    coastal: {
+      bg: '#6ba4bf',
+      wash: 'rgba(164, 212, 232, 0.22)',
+      fogInner: [224, 238, 246],
+      fogMid: [204, 224, 236],
+      showStars: false,
+      trailUnderlay: 'rgba(24, 54, 74, 0.42)',
+      trailCleared: 'rgba(252, 248, 238, 0.95)',
+      trailUnlocked: 'rgba(235, 245, 250, 0.72)',
+      trailPeek: 'rgba(60, 96, 118, 0.42)',
+      peekFill: 'rgba(236, 245, 250, 0.84)',
+      peekStroke: 'rgba(64, 102, 126, 0.48)',
+      peekText: 'rgba(46, 78, 98, 0.75)',
+      nodeUnlockedFill: '#f5f1e6',
+      nodeUnlockedText: '#1d3240',
+      nodeClearedRing: '#fffaf0',
+      labelText: '#132634',
+      labelShadow: 'rgba(238, 246, 250, 0.85)',
+      bannerBg: 'rgba(248, 245, 238, 0.92)',
+      bannerTextMode: 'dark',
+    },
+    espresso: {
+      bg: '#16100d',
+      wash: 'rgba(28, 20, 15, 0.30)',
+      fogInner: [24, 17, 13],
+      fogMid: [34, 24, 19],
+      showStars: true,
+      trailUnderlay: 'rgba(14, 9, 6, 0.62)',
+      trailCleared: 'rgba(244, 226, 198, 0.88)',
+      trailUnlocked: 'rgba(212, 188, 160, 0.54)',
+      trailPeek: 'rgba(182, 158, 132, 0.34)',
+      peekFill: 'rgba(34, 24, 19, 0.86)',
+      peekStroke: 'rgba(208, 182, 150, 0.42)',
+      peekText: 'rgba(218, 196, 168, 0.65)',
+      nodeUnlockedFill: '#291e18',
+      nodeUnlockedText: '#f6efe4',
+      nodeClearedRing: 'rgba(248, 234, 212, 0.82)',
+      labelText: 'rgba(244, 232, 216, 0.9)',
+      labelShadow: 'rgba(16, 10, 7, 0.82)',
+      bannerBg: 'rgba(32, 23, 18, 0.88)',
+      bannerTextMode: 'zone',
+    },
+    moss: {
+      bg: '#0c1714',
+      wash: 'rgba(12, 26, 21, 0.28)',
+      fogInner: [14, 27, 23],
+      fogMid: [20, 38, 32],
+      showStars: true,
+      trailUnderlay: 'rgba(8, 16, 13, 0.58)',
+      trailCleared: 'rgba(232, 238, 226, 0.86)',
+      trailUnlocked: 'rgba(188, 210, 196, 0.52)',
+      trailPeek: 'rgba(154, 182, 166, 0.35)',
+      peekFill: 'rgba(19, 34, 29, 0.85)',
+      peekStroke: 'rgba(162, 194, 174, 0.42)',
+      peekText: 'rgba(184, 212, 194, 0.65)',
+      nodeUnlockedFill: '#182b24',
+      nodeUnlockedText: '#edf5ef',
+      nodeClearedRing: 'rgba(236, 244, 234, 0.8)',
+      labelText: 'rgba(226, 238, 228, 0.9)',
+      labelShadow: 'rgba(8, 18, 14, 0.82)',
+      bannerBg: 'rgba(16, 30, 25, 0.88)',
+      bannerTextMode: 'zone',
+    },
+  };
+  const mt = MAP_THEMES[mapStyleParam] ?? MAP_THEMES.default;
+
   function render(nowMs: number): void {
     if (!openState) return;
     requestAnimationFrame(render);
@@ -244,13 +375,13 @@ export function createLevelSelect(
     const w = overlayEl.clientWidth || window.innerWidth;
     const h = overlayEl.clientHeight || window.innerHeight;
 
-    // Deep twilight base + expandable low-poly biome world mesh
-    ctx.fillStyle = '#08111d';
+    // Base backdrop + expandable low-poly biome world mesh
+    ctx.fillStyle = mt.bg;
     ctx.fillRect(0, 0, w, h);
     renderWorldMapMesh(ctx, worldMesh, panX, panY, zoom, w, h);
 
-    // Subtle twilight atmospheric wash so glowing web threads & nodes pop cleanly
-    ctx.fillStyle = 'rgba(7, 13, 22, 0.24)';
+    // Subtle atmospheric wash so web trails & nodes pop cleanly
+    ctx.fillStyle = mt.wash;
     ctx.fillRect(0, 0, w, h);
 
     const completed = new Set(Object.keys(bestMap));
@@ -265,6 +396,8 @@ export function createLevelSelect(
 
     // Draw Fog of War puffs over all undiscovered terrain BEFORE web threads/nodes
     const unlockedCoords = CAMPAIGN_LEVELS.filter((l) => unlocked.has(l.id));
+    const [fiR, fiG, fiB] = mt.fogInner;
+    const [fmR, fmG, fmB] = mt.fogMid;
     for (const puff of fogPuffs) {
       let minDist = Infinity;
       for (const u of unlockedCoords) {
@@ -283,24 +416,26 @@ export function createLevelSelect(
 
       const a = Math.min(1, puff.alpha * fogStrength);
       const fg = ctx.createRadialGradient(sp.x, sp.y, sr * 0.22, sp.x, sp.y, sr);
-      fg.addColorStop(0, `rgba(9, 16, 27, ${(a * 0.99).toFixed(3)})`);
-      fg.addColorStop(0.62, `rgba(12, 22, 36, ${(a * 0.92).toFixed(3)})`);
-      fg.addColorStop(1, 'rgba(9, 16, 27, 0)');
+      fg.addColorStop(0, `rgba(${fiR}, ${fiG}, ${fiB}, ${(a * 0.99).toFixed(3)})`);
+      fg.addColorStop(0.62, `rgba(${fmR}, ${fmG}, ${fmB}, ${(a * 0.92).toFixed(3)})`);
+      fg.addColorStop(1, `rgba(${fiR}, ${fiG}, ${fiB}, 0)`);
       ctx.fillStyle = fg;
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, sr, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Subtle twinkling stars over the foggy outer expanse
-    for (const st of stars) {
-      const sp = worldToMapScreen(st.x, st.y, w, h);
-      if (sp.x < -10 || sp.x > w + 10 || sp.y < -10 || sp.y > h + 10) continue;
-      const a = 0.14 + 0.14 * Math.sin(timeSec * 1.4 + st.phase);
-      ctx.fillStyle = `rgba(210, 232, 255, ${a.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, st.r, 0, Math.PI * 2);
-      ctx.fill();
+    // Subtle twinkling stars over the foggy outer expanse (dark themes only)
+    if (mt.showStars) {
+      for (const st of stars) {
+        const sp = worldToMapScreen(st.x, st.y, w, h);
+        if (sp.x < -10 || sp.x > w + 10 || sp.y < -10 || sp.y > h + 10) continue;
+        const a = 0.14 + 0.14 * Math.sin(timeSec * 1.4 + st.phase);
+        ctx.fillStyle = `rgba(210, 232, 255, ${a.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Draw cozy matte trail threads (only between unlocked nodes or to 1-hop fog-peek nodes)
@@ -319,8 +454,8 @@ export function createLevelSelect(
         ctx.save();
         if (nextUnlocked) {
           const bothCleared = completed.has(lvl.id) && completed.has(nextId);
-          // Subtle dark trail underlay for clean contrast over low-poly facets
-          ctx.strokeStyle = 'rgba(10, 16, 26, 0.55)';
+          // Subtle trail underlay for clean contrast over low-poly facets
+          ctx.strokeStyle = mt.trailUnderlay;
           ctx.lineWidth = (bothCleared ? 5.0 : 3.8) * zoom;
           ctx.lineCap = 'round';
           ctx.beginPath();
@@ -328,7 +463,7 @@ export function createLevelSelect(
           ctx.lineTo(p2.x, p2.y);
           ctx.stroke();
 
-          ctx.strokeStyle = bothCleared ? 'rgba(235, 228, 212, 0.85)' : 'rgba(202, 212, 222, 0.52)';
+          ctx.strokeStyle = bothCleared ? mt.trailCleared : mt.trailUnlocked;
           ctx.lineWidth = (bothCleared ? 2.8 : 2.0) * zoom;
           if (!bothCleared) ctx.setLineDash([6 * zoom, 5 * zoom]);
           ctx.beginPath();
@@ -337,7 +472,7 @@ export function createLevelSelect(
           ctx.stroke();
           ctx.setLineDash([]);
         } else {
-          ctx.strokeStyle = 'rgba(182, 194, 208, 0.34)';
+          ctx.strokeStyle = mt.trailPeek;
           ctx.lineWidth = 1.7 * zoom;
           ctx.setLineDash([4 * zoom, 6 * zoom]);
           ctx.beginPath();
@@ -357,8 +492,8 @@ export function createLevelSelect(
       const p = worldToMapScreen(lvl.mapX, lvl.mapY, w, h);
       const r = 16 * zoom;
       ctx.save();
-      ctx.fillStyle = 'rgba(20, 30, 44, 0.82)';
-      ctx.strokeStyle = 'rgba(164, 178, 194, 0.42)';
+      ctx.fillStyle = mt.peekFill;
+      ctx.strokeStyle = mt.peekStroke;
       ctx.lineWidth = 1.5 * zoom;
       ctx.setLineDash([4 * zoom, 4 * zoom]);
       ctx.beginPath();
@@ -367,7 +502,7 @@ export function createLevelSelect(
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.fillStyle = 'rgba(186, 198, 212, 0.62)';
+      ctx.fillStyle = mt.peekText;
       ctx.font = `700 ${Math.round(12.5 * zoom)}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -385,16 +520,16 @@ export function createLevelSelect(
       const r = (isSelected ? 23 : 19.5) * zoom;
 
       ctx.save();
-      // Subtle selection ring (warm cream instead of neon glow)
+      // Subtle selection ring (warm cream or dark ink instead of neon glow)
       if (isSelected) {
         const pulse = 1 + 0.08 * Math.sin(timeSec * 2.8);
-        ctx.strokeStyle = 'rgba(245, 239, 224, 0.82)';
-        ctx.lineWidth = 2.4 * zoom;
+        ctx.strokeStyle = mt.nodeClearedRing;
+        ctx.lineWidth = 2.6 * zoom;
         ctx.beginPath();
         ctx.arc(p.x, p.y, r * 1.28 * pulse, 0, Math.PI * 2);
         ctx.stroke();
       } else if (!isCleared) {
-        ctx.strokeStyle = 'rgba(235, 228, 212, 0.35)';
+        ctx.strokeStyle = mt.trailPeek;
         ctx.lineWidth = 1.6 * zoom;
         ctx.beginPath();
         ctx.arc(p.x, p.y, r * 1.18, 0, Math.PI * 2);
@@ -402,14 +537,14 @@ export function createLevelSelect(
       }
 
       // Soft ground drop shadow
-      ctx.fillStyle = 'rgba(5, 10, 18, 0.48)';
+      ctx.fillStyle = 'rgba(5, 10, 18, 0.36)';
       ctx.beginPath();
       ctx.arc(p.x, p.y + 3 * zoom, r, 0, Math.PI * 2);
       ctx.fill();
 
       // Matte token fill & crisp rim
-      ctx.fillStyle = isCleared ? zone.color : '#1b2838';
-      ctx.strokeStyle = isCleared ? 'rgba(245, 240, 228, 0.78)' : zone.color;
+      ctx.fillStyle = isCleared ? zone.color : mt.nodeUnlockedFill;
+      ctx.strokeStyle = isCleared ? mt.nodeClearedRing : zone.color;
       ctx.lineWidth = 2.4 * zoom;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -417,7 +552,7 @@ export function createLevelSelect(
       ctx.stroke();
 
       // Node index
-      ctx.fillStyle = isCleared ? '#0e1722' : '#edf2f7';
+      ctx.fillStyle = isCleared ? '#0e1722' : mt.nodeUnlockedText;
       ctx.font = `800 ${Math.round(13 * zoom)}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -426,9 +561,9 @@ export function createLevelSelect(
       // Small level name label below node with soft legibility shadow
       if (zoom >= 0.55) {
         ctx.font = `${isSelected ? 700 : 600} ${Math.round(10.5 * zoom)}px system-ui, -apple-system, sans-serif`;
-        ctx.fillStyle = 'rgba(7, 13, 22, 0.75)';
+        ctx.fillStyle = mt.labelShadow;
         ctx.fillText(lvl.name, p.x, p.y + r + 13 * zoom);
-        ctx.fillStyle = isSelected ? '#faf6ec' : 'rgba(228, 232, 238, 0.88)';
+        ctx.fillStyle = mt.labelText;
         ctx.fillText(lvl.name, p.x, p.y + r + 12 * zoom);
       }
 
@@ -480,15 +615,15 @@ export function createLevelSelect(
       const tw = ctx.measureText(text).width;
       const padX = 11 * zoom;
       const pillH = 22 * zoom;
-      ctx.fillStyle = 'rgba(10, 18, 29, 0.82)';
-      ctx.strokeStyle = z.color;
+      ctx.fillStyle = mt.bannerBg;
+      ctx.strokeStyle = mt.bannerTextMode === 'dark' ? 'rgba(45, 38, 30, 0.28)' : z.color;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.roundRect(sp.x - tw * 0.5 - padX, sp.y - pillH * 0.5, tw + padX * 2, pillH, pillH * 0.5);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = z.color;
+      ctx.fillStyle = mt.bannerTextMode === 'dark' ? '#26201a' : z.color;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, sp.x, sp.y + 0.5);
