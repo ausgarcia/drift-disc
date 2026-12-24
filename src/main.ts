@@ -999,6 +999,14 @@ if (urlLevel && LEVEL_BY_ID[urlLevel]) {
   loadCourse('daily');
 }
 
+if (params.get('overview') === '1') {
+  const ovZ = getOverviewZoom() * 1.15;
+  cam.x = cam.targetX = course.width * 0.5;
+  cam.y = cam.targetY = course.height * 0.5;
+  cam.zoom = cam.targetZoom = ovZ;
+  elAimHint.classList.add('hidden');
+}
+
 if (urlMap === '1') {
   if (urlDemo === 'early') {
     levelSelect.refresh({ 'park-1': 5, 'park-2': 7 });

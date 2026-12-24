@@ -7,6 +7,7 @@ import {
   getFogPeekLevelIds,
   getUnlockedLevelIds,
 } from './levels';
+import { buildWorldMapMesh, renderWorldMapMesh } from './mapBackground';
 
 export interface LevelSelectController {
   open: (focusLevelId?: string) => void;
@@ -33,6 +34,7 @@ export function createLevelSelect(
   onClose: () => void,
 ): LevelSelectController {
   const ctx = canvas.getContext('2d')!;
+  const worldMesh = buildWorldMapMesh();
   let openState = false;
   let bestMap: Record<string, number> = {};
   let selectedId: string | null = 'park-1';
@@ -70,17 +72,17 @@ export function createLevelSelect(
   }
 
   const fogPuffs: FogPuff[] = [];
-  for (let gx = -920; gx <= 920; gx += 135) {
-    for (let gy = -560; gy <= 860; gy += 135) {
+  for (let gx = -1020; gx <= 1020; gx += 105) {
+    for (let gy = -620; gy <= 900; gy += 105) {
       const h = Math.sin(gx * 0.031 + gy * 0.057) * 43758.5453;
       const frac = h - Math.floor(h);
       fogPuffs.push({
-        x: gx + (frac - 0.5) * 65,
-        y: gy + (((frac * 13.7) % 1) - 0.5) * 65,
-        r: 105 + (frac * 55),
+        x: gx + (frac - 0.5) * 48,
+        y: gy + (((frac * 13.7) % 1) - 0.5) * 48,
+        r: 125 + frac * 55,
         phase: frac * Math.PI * 2,
-        speed: 0.35 + frac * 0.35,
-        alpha: 0.68 + frac * 0.22,
+        speed: 0.32 + frac * 0.3,
+        alpha: 0.92 + frac * 0.08,
       });
     }
   }
@@ -242,24 +244,14 @@ export function createLevelSelect(
     const w = overlayEl.clientWidth || window.innerWidth;
     const h = overlayEl.clientHeight || window.innerHeight;
 
-    // Deep twilight parchment-night backdrop
-    const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.85);
-    bg.addColorStop(0, '#132234');
-    bg.addColorStop(0.55, '#0c1624');
-    bg.addColorStop(1, '#070d16');
-    ctx.fillStyle = bg;
+    // Deep twilight base + expandable low-poly biome world mesh
+    ctx.fillStyle = '#08111d';
     ctx.fillRect(0, 0, w, h);
+    renderWorldMapMesh(ctx, worldMesh, panX, panY, zoom, w, h);
 
-    // Subtle twinkling map stars
-    for (const st of stars) {
-      const sp = worldToMapScreen(st.x, st.y, w, h);
-      if (sp.x < -10 || sp.x > w + 10 || sp.y < -10 || sp.y > h + 10) continue;
-      const a = 0.15 + 0.15 * Math.sin(timeSec * 1.4 + st.phase);
-      ctx.fillStyle = `rgba(210, 232, 255, ${a.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, st.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // Subtle twilight atmospheric wash so glowing web threads & nodes pop cleanly
+    ctx.fillStyle = 'rgba(7, 13, 22, 0.24)';
+    ctx.fillRect(0, 0, w, h);
 
     const completed = new Set(Object.keys(bestMap));
     const unlocked = getUnlockedLevelIds(completed);
@@ -271,11 +263,45 @@ export function createLevelSelect(
       if (unlocked.has(lvl.id)) discoveredZones.add(lvl.zone);
     }
 
-    // Zone themed atmospheric backdrops (only for discovered zones!)
-    if (discoveredZones.has('park')) drawZoneBackdrop('park', 0, -140, 250, w, h, timeSec);
-    if (discoveredZones.has('islands')) drawZoneBackdrop('islands', 475, -135, 310, w, h, timeSec);
-    if (discoveredZones.has('mountains')) drawZoneBackdrop('mountains', -475, -135, 310, w, h, timeSec);
-    if (discoveredZones.has('valley')) drawZoneBackdrop('valley', 0, 445, 320, w, h, timeSec);
+    // Draw Fog of War puffs over all undiscovered terrain BEFORE web threads/nodes
+    const unlockedCoords = CAMPAIGN_LEVELS.filter((l) => unlocked.has(l.id));
+    for (const puff of fogPuffs) {
+      let minDist = Infinity;
+      for (const u of unlockedCoords) {
+        const d = Math.hypot(puff.x - u.mapX, puff.y - u.mapY);
+        if (d < minDist) minDist = d;
+      }
+      // Clear fog within 135 world units of any unlocked level; softly feather up to 245
+      const fogStrength = Math.max(0, Math.min(1, (minDist - 125) / 120));
+      if (fogStrength <= 0.02) continue;
+
+      const driftX = Math.sin(timeSec * puff.speed + puff.phase) * 10;
+      const driftY = Math.cos(timeSec * puff.speed * 0.8 + puff.phase) * 8;
+      const sp = worldToMapScreen(puff.x + driftX, puff.y + driftY, w, h);
+      const sr = puff.r * zoom;
+      if (sp.x + sr < 0 || sp.x - sr > w || sp.y + sr < 0 || sp.y - sr > h) continue;
+
+      const a = Math.min(1, puff.alpha * fogStrength);
+      const fg = ctx.createRadialGradient(sp.x, sp.y, sr * 0.22, sp.x, sp.y, sr);
+      fg.addColorStop(0, `rgba(9, 16, 27, ${(a * 0.99).toFixed(3)})`);
+      fg.addColorStop(0.62, `rgba(12, 22, 36, ${(a * 0.92).toFixed(3)})`);
+      fg.addColorStop(1, 'rgba(9, 16, 27, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle twinkling stars over the foggy outer expanse
+    for (const st of stars) {
+      const sp = worldToMapScreen(st.x, st.y, w, h);
+      if (sp.x < -10 || sp.x > w + 10 || sp.y < -10 || sp.y > h + 10) continue;
+      const a = 0.14 + 0.14 * Math.sin(timeSec * 1.4 + st.phase);
+      ctx.fillStyle = `rgba(210, 232, 255, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, st.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Draw web connection threads (only between unlocked nodes or to 1-hop fog-peek nodes)
     for (const lvl of CAMPAIGN_LEVELS) {
@@ -294,18 +320,17 @@ export function createLevelSelect(
         ctx.save();
         if (nextUnlocked) {
           const bothCleared = completed.has(lvl.id) && completed.has(nextId);
-          ctx.strokeStyle = bothCleared ? zColor : 'rgba(215, 232, 248, 0.45)';
-          ctx.lineWidth = (bothCleared ? 3.2 : 2.2) * zoom;
-          ctx.shadowColor = bothCleared ? zColor : 'transparent';
-          ctx.shadowBlur = bothCleared ? 10 : 0;
+          ctx.strokeStyle = bothCleared ? zColor : 'rgba(225, 238, 252, 0.58)';
+          ctx.lineWidth = (bothCleared ? 3.4 : 2.3) * zoom;
+          ctx.shadowColor = bothCleared ? zColor : 'rgba(0,0,0,0.45)';
+          ctx.shadowBlur = bothCleared ? 10 : 4;
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
           ctx.lineTo(p2.x, p2.y);
           ctx.stroke();
         } else {
-          // Mysterious dashed thread leading into the Fog of War
-          ctx.strokeStyle = 'rgba(175, 200, 224, 0.28)';
-          ctx.lineWidth = 1.8 * zoom;
+          ctx.strokeStyle = 'rgba(185, 210, 234, 0.36)';
+          ctx.lineWidth = 1.9 * zoom;
           ctx.setLineDash([5 * zoom, 7 * zoom]);
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
@@ -316,35 +341,7 @@ export function createLevelSelect(
         ctx.restore();
       }
     }
-
-    // Draw Fog of War puffs everywhere that is NOT near an unlocked node!
-    const unlockedCoords = CAMPAIGN_LEVELS.filter((l) => unlocked.has(l.id));
-    for (const puff of fogPuffs) {
-      let minDist = Infinity;
-      for (const u of unlockedCoords) {
-        const d = Math.hypot(puff.x - u.mapX, puff.y - u.mapY);
-        if (d < minDist) minDist = d;
-      }
-      // Clear fog within 125 world units of any unlocked level; softly feather up to 240
-      const fogStrength = Math.max(0, Math.min(1, (minDist - 110) / 135));
-      if (fogStrength <= 0.02) continue;
-
-      const driftX = Math.sin(timeSec * puff.speed + puff.phase) * 12;
-      const driftY = Math.cos(timeSec * puff.speed * 0.8 + puff.phase) * 9;
-      const sp = worldToMapScreen(puff.x + driftX, puff.y + driftY, w, h);
-      const sr = puff.r * zoom;
-      if (sp.x + sr < 0 || sp.x - sr > w || sp.y + sr < 0 || sp.y - sr > h) continue;
-
-      const a = puff.alpha * fogStrength;
-      const fg = ctx.createRadialGradient(sp.x, sp.y, sr * 0.1, sp.x, sp.y, sr);
-      fg.addColorStop(0, `rgba(11, 19, 31, ${(a * 0.94).toFixed(3)})`);
-      fg.addColorStop(0.55, `rgba(16, 28, 44, ${(a * 0.72).toFixed(3)})`);
-      fg.addColorStop(1, 'rgba(11, 19, 31, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, sr, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    void drawZoneBackdrop;
 
     // Draw 1-hop fog-peek nodes (mysterious '?' circles half-hidden in mist)
     for (const lvl of CAMPAIGN_LEVELS) {
