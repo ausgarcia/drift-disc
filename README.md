@@ -14,24 +14,24 @@
   <a href="https://github.com/ausgarcia/drift-disc/releases"><strong>Releases (Android APK)</strong></a>
 </p>
 
-## Screenshots
+<p align="center">
+  <img src="docs/store/feature-graphic.png" alt="Drift Disc — Isometric 3D disc golf with live wind" width="820" />
+</p>
+
+## Google Play Store Showcase
+
+<p align="center">
+  <img src="docs/store/phone-1.png" alt="Play Cozy 3D Islands" width="210" />
+  <img src="docs/store/phone-2.png" alt="Shape Every Flight" width="210" />
+  <img src="docs/store/phone-3.png" alt="Explore 40 Levels" width="210" />
+  <img src="docs/store/phone-4.png" alt="Master Every Throw" width="210" />
+</p>
+
+### Desktop Gameplay
 
 <p align="center">
   <img src="docs/screenshots/desktop.png" alt="Drift Disc desktop gameplay" width="760" />
 </p>
-
-<table>
-  <tr>
-    <td align="center">
-      <img src="docs/screenshots/mobile.png" alt="Drift Disc mobile gameplay" width="260" /><br />
-      <sub>Mobile Gameplay</sub>
-    </td>
-    <td align="center">
-      <img src="docs/screenshots/campaign-map.png" alt="Drift Disc Campaign Map" width="260" /><br />
-      <sub>Campaign World Map</sub>
-    </td>
-  </tr>
-</table>
 
 ## Features in Release
 
